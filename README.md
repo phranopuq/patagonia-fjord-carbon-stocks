@@ -1,61 +1,52 @@
-# Post-glacial carbon stocks of two restricted Patagonian fjord basins
+Post-glacial carbon stocks in two restricted Patagonian fjord basins (52°S)
 
-R/Rmd code accompanying the manuscript:
+R code for the sediment-thickness simulation, the carbon-stock integration and the sensitivity tests of
 
-Ríos et al. *Post-glacial carbon stocks in two restricted Patagonian fjord basins (52°S) 
-using acoustic profiles and sediment cores*. Geo-Marine Letters [DOI when assigned].
+Ríos F, Baeza Urrea O, Mutschke E, Lamy F, Arz HW. Post-glacial carbon stocks in two restricted Patagonian fjord basins (52°S) using acoustic profiles and sediment cores. Geo-Marine Letters (in revision). [VERIFICAR: volume, pages and DOI after acceptance]
 
-## Contents
-- `CARBON_STOCKS_GITHub.Rmd` — Main analysis notebook. Parameterised over basin
-  via the YAML field `params: basin: "BC"` or `"BT"`. Performs: (i) sequential
-  Gaussian simulation of the seafloor and basal acoustic horizons; (ii)
-  clipping to the picked-thickness envelope; (iii) integration of carbon
-  densities over the simulated thickness field; (iv) Monte Carlo propagation
-  of geometric uncertainty over 1000 realisations; (v) stratigraphic
-  sensitivity comparison (Scenarios A and B).
+Archived version: https://doi.org/10.5281/zenodo.21207814 [VERIFICAR: DOI of the version that matches this release]
 
-## Inputs
-The notebook expects the following basin-specific files in the working
-directory (none are included in this repository — see "Data availability"
-below):
+Contents
+File	Content
+CARBON_STOCKS.Rmd	Analysis notebook for one basin, selected with the YAML parameter basin ("BC" or "BT")
+CARBON_STOCKS_BC.html, CARBON_STOCKS_BT.html	Rendered reports with code, tables and figures
 
-- `BC_surface.csv`, `BC_bottom.csv` — picked seafloor and basal acoustic
-  horizon for BC. `BT_surface.csv`, `BT_bottom.csv` — same for BT.
-  Columns: `x`, `y`, `z` (UTM zone 18S, EPSG:32718; z in metres below sea
-  level).
-- `BC_core.csv`, `BT_core.csv` — depocentre composite-core geochemistry.
-  Columns: `depth` (cm), `DBD` (g cm⁻³), `TC`, `TOC` (wt%).
-- `BC_area.shp`, `BT_area.shp` (with sidecar `.shx`, `.dbf`, `.prj` files) —
-  basin outline polygon, same CRS as above.
-- `Gravities_BC_BT.csv` — shared file with the upper-10-cm replicate gravity
-  cores for both basins. Columns: `cores` (core ID, prefixed `BC`/`BT`;
-  used to select the current basin), `depth`, `DBD`, `TC`, `TOC`.
+The notebook simulates the basin floor and the basal acoustic horizon by sequential Gaussian simulation (1000 realisations), derives sediment thickness and volume, and integrates the depocentre carbon-density profiles over the simulated thickness under two scenarios for the fill below the core base (A, deepest measured density extended; B, no carbon below the core base). It also computes the lateral sensitivity coefficient k, the Late Glacial silt check, the upper-10-cm stocks, the analytical Monte Carlo test, and all figures and tables of Online Resource 1. A summary table at the end of each report lists the values cited in the manuscript.
 
-## Data availability
-Raw acoustic picks, core geochemistry, and basin outlines are not
-distributed in this repository. Sediment-core data are archived in PANGAEA:
-Ríos et al. (2020a, b) — https://doi.org/10.1594/PANGAEA.900787 (BT) and
-https://doi.org/10.1594/PANGAEA.900786 (BC). Reformat the archived core data
-into the `{basin}_core.csv` layout above before running the notebook.
-Acoustic sub-bottom data and the picked seafloor/basal-horizon datasets are
-available from the corresponding author on request.
+Input data
 
-## Software requirements
-R ≥ 4.5.2, with packages: `sf`, `sp`, `gstat`, `terra`, `ggplot2`, `scales`,
-`patchwork`.
+The input files are not part of this repository. Place them in the working directory before knitting.
 
-## How to reproduce
-For each basin (BC, BT):
-1. Open `CARBON_STOCKS_GITHub.Rmd`.
-2. In the YAML header, set `params: basin: "BC"` (or `"BT"`).
-3. Knit. This produces `CARBON_STOCKS_BC.html` (or `_BT.html`), with all
-   figures embedded inline in the HTML output.
+File	Columns	Source
+{basin}_surface.csv	x, y, z (m): basin-floor picks, including shoreline points with z = 0	Corresponding author, on request
+{basin}_bottom.csv	x, y, z (m): basal acoustic horizon picks, including shoreline points with z = 0	Corresponding author, on request
+{basin}_area.shp (with sidecar files)	Basin outline	Corresponding author, on request
+{basin}_core.csv	depth (cm), DBD (g cm⁻³), TC, TOC (wt%); optional OCTe, OCAq (wt%)	PANGAEA: BC https://doi.org/10.1594/PANGAEA.900786, BT https://doi.org/10.1594/PANGAEA.900787
+Gravities_BC_BT.csv	cores, depth (cm), DBD (g cm⁻³), TC, TOC (wt%)	PANGAEA (as above)
 
-## Reproducibility
-All simulations use a fixed random seed (`set.seed(123)`). Results should be
-closely reproducible across machines with matching R/package versions;
-`fit.variogram()`'s internal numerical optimisation can introduce small
-floating-point differences across very different R, gstat, or BLAS versions.
+{basin} is BC (Bahía Caribe) or BT (Bahía Trampa). BT_core.csv is also read in the BC run. Coordinates are WGS 84 / UTM zone 18S (EPSG:32718).
+
+Requirements
+
+R with the packages terra, sf, sp, gstat, ggplot2, scales, patchwork, svglite, knitr, rmarkdown and xfun. The package versions used are listed by sessionInfo() at the end of each report.
+
+Running the analysis
+
+Knit each basin in a new R session, BC first and BT second:
+
+r
+xfun::Rscript_call(rmarkdown::render, list("CARBON_STOCKS.Rmd",
+  params = list(basin = "BC"), output_file = "CARBON_STOCKS_BC.html"))
+xfun::Rscript_call(rmarkdown::render, list("CARBON_STOCKS.Rmd",
+  params = list(basin = "BT"), output_file = "CARBON_STOCKS_BT.html"))
+
+The random seeds are fixed (set.seed(123) for the simulation, set.seed(1) for the analytical Monte Carlo test), so repeated runs give the same results.
+
+Outputs
+Folder	Content
+SI_figures_<basin>/	All report figures (PNG, 600 dpi, and SVG)
+ESM_figures_<basin>/, ESM_tables_<basin>/	Online Resource 1 figures and tables for one basin
+ESM_combined/	Final Online Resource 1 figures (Figs. S1–S4) and tables (Tables S1–S5) for both basins, written in the second run
 
 ## License
 MIT License (see LICENSE file).
