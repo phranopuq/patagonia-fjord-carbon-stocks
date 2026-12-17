@@ -2,9 +2,9 @@ Post-glacial carbon stocks in two restricted Patagonian fjord basins (52°S)
 
 R code for the sediment-thickness simulation, the carbon-stock integration and the sensitivity tests of
 
-Ríos F, Baeza Urrea O, Mutschke E, Lamy F, Arz HW. Post-glacial carbon stocks in two restricted Patagonian fjord basins (52°S) using acoustic profiles and sediment cores. Geo-Marine Letters (in revision). [VERIFICAR: volume, pages and DOI after acceptance]
+Ríos F, Baeza Urrea O, Mutschke E, Lamy F, Arz HW. Post-glacial carbon stocks in two restricted Patagonian fjord basins (52°S) using acoustic profiles and sediment cores. Geo-Marine Letters (in revision). [volume, pages and DOI after acceptance]
 
-Archived version: https://doi.org/10.5281/zenodo.21207814 [VERIFICAR: DOI of the version that matches this release]
+Archived version: https://doi.org/10.5281/zenodo.21207814
 
 Contents
 File	Content
