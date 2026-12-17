@@ -1,9 +1,9 @@
 ---
-title: "Post-glacial sediment carbon stock — Basin `r params$basin`"
+title: "Post-glacial sediment carbon stock, Basin `r params$basin`"
 author: "Francisco Rios et al."
 date: "2026"
 params:
-  basin: "BT"          # "BC" or "BT" — single switch for the whole notebook
+  basin: "BT"          # "BC" or "BT": single switch for the whole notebook
 output:
   html_document:
     toc: true
@@ -12,14 +12,37 @@ output:
     code_folding: show
     fig_caption: true
     df_print: kable
-knit: (function(inputFile, encoding) { rmarkdown::render(inputFile, encoding = encoding, output_file = paste0("CARBON_STOCKS_", rmarkdown::yaml_front_matter(inputFile)$params$basin, ".html")) })
+knit: (function(inputFile, encoding) { b <- rmarkdown::yaml_front_matter(inputFile)$params$basin; rmarkdown::render(inputFile, encoding = encoding, output_file = paste0("CARBON_STOCKS_", b, ".html")) })
 ---
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(
   echo = TRUE, message = FALSE, warning = FALSE,
-  fig.align = "center", fig.width = 7.2, fig.height = 4.5, dpi = 300
+  fig.align = "center", fig.width = 7.2, fig.height = 4.5, dpi = 600,
+  # Every figure is written as PNG (600 dpi) and SVG (svglite) to
+  # SI_figures_<basin>/, named after its chunk label. The figures used in
+  # Online Resource 1 are exported under their ESM names (chunks esm-export
+  # and esm-combine).
+  dev = c("png", "svglite"),
+  fig.path = paste0("SI_figures_", params$basin, "/")
 )
+# Springer large-format sizes: width 84 or 174 mm; height <= 234 mm.
+# Figures wider than 174 mm are scaled down to 174 mm (height scaled in
+# proportion and capped at 234 mm); narrower figures are snapped to the next
+# width.
+knitr::opts_hooks$set(fig.width = function(options){
+  w_mm   <- options$fig.width * 25.4
+  widths <- c(84, 174)
+  w_new  <- widths[which(widths >= min(w_mm, 174))[1]]
+  options$fig.height <- min(options$fig.height * w_new / w_mm, 234 / 25.4)
+  options$fig.width  <- w_new / 25.4
+  options
+})
+out_si  <- paste0("SI_figures_",   params$basin)   # all report figures, one basin
+out_fig <- paste0("ESM_figures_",  params$basin)   # ESM figures, one basin (check)
+out_tab <- paste0("ESM_tables_",   params$basin)   # ESM tables, one basin (CSV)
+out_cmb <- paste0("ESM_combined")                 # final ESM figures and tables, BC + BT
+for (d in c(out_si, out_fig, out_tab, out_cmb)) dir.create(d, showWarnings = FALSE)
 ```
 
 # Overview
@@ -37,19 +60,47 @@ realisations).
 ## Data and code availability
 
 This notebook accompanies the Data Availability statement of Ríos et al.
-(manuscript). It reproduces the sediment-thickness simulation, carbon-stock
-integration, and stratigraphic sensitivity test reported in the manuscript
-for both basins (Bahía Caribe, BC; Bahía Trampa, BT), switched by the single
-`basin` YAML parameter above. The raw acoustic picks, core geochemistry, and
+(Geo-Marine Letters). It reproduces the sediment-thickness simulation, the
+carbon-stock integration under Scenarios A and B, the lateral sensitivity test
+and all figures and tables of Online Resource 1 for both basins (Bahía Caribe,
+BC; Bahía Trampa, BT), switched by the single `basin` YAML parameter above. The raw acoustic picks, core geochemistry, and
 basin-outline shapefiles are **not** distributed in this repository; they are
-archived in PANGAEA (Ríos et al., 2020a, b;
+archived in PANGAEA (Ríos et al., 2020b, c;
 https://doi.org/10.1594/PANGAEA.900787 for BT and
 https://doi.org/10.1594/PANGAEA.900786 for BC) or available from the
 corresponding author on request. To reproduce the analysis, place the
 following basin-specific input files in the working directory before
 knitting: `{basin}_surface.csv`, `{basin}_bottom.csv`, `{basin}_core.csv`,
 `{basin}_area.shp` (with its sidecar files), and the shared
-`Gravities_BC_BT.csv`.
+`Gravities_BC_BT.csv`; `BT_core.csv` is also read in the BC run (Late Glacial
+silt check). The pick files include the shoreline points (z = 0 m), which
+close the interpolated surfaces at the basin boundary.
+
+## Outputs for Online Resource 1
+
+Knit once with `basin: "BC"` and once with `basin: "BT"`, each in a new R
+session (the 1000 realisations of one basin are large). Each run writes
+its own figures (`ESM_figures_<basin>/`) and tables (`ESM_tables_<basin>/`).
+The second run finds the outputs of the first one and writes the final,
+two-basin figures and tables to `ESM_combined/`:
+
+| File | Content |
+|---|---|
+| `FigS1_variograms` | Empirical and fitted variograms (*a* BC, *b* BT) |
+| `FigS2_cross_validation` | Cross-validation diagnostics (*a*–*f* BC, *g*–*l* BT) |
+| `FigS3_thickness_volume` | Mean thickness, SD, volume distribution (*a*–*c* BC, *d*–*f* BT) |
+| `FigS4_carbon_contents_wt` | TOC and TIC (wt%) of all cores (*a*–*d* BC, *e*–*h* BT) |
+| `TabS1_variogram_parameters.csv` | Fitted variogram parameters and simulation settings |
+| `TabS2_cross_validation.csv` | Leave-one-out cross-validation statistics |
+| `TabS3_directional_variograms.csv` | Directional-variogram check of the anisotropy ratio |
+| `TabS4_gravity_cores.csv` | Gravity cores and upper-10-cm inventories |
+| `TabS5a_analytical_precision.csv` | Analytical precision (TC by concentration class and pooled, TOC standard) |
+| `TabS5b_analytical_MC.csv` | Monte Carlo test of analytical errors on the depocentre columns |
+| `captions_ESM.csv` | Draft captions for the figures and tables |
+
+Figures are written as PNG (600 dpi) and SVG, 174 mm wide. The numbers cited
+in the manuscript are collected in the summary table at the end of the
+report.
 
 ```{r libs}
 library(terra)
@@ -60,26 +111,68 @@ library(ggplot2)
 library(scales)
 library(patchwork)
 set.seed(123)
-# --- Basin selection -----------------------------------------------------
-# Single source of truth: the YAML param. To switch basin, edit the YAML
-# header (params: basin: "BC" -> "BT"); nothing in the body needs changing.
+# Basin selection: the YAML param is the only switch; nothing in the body
+# needs changing.
 basin_label <- params$basin
 stopifnot(basin_label %in% c("BC", "BT"))
 
 # Basin-specific acquisition geometry.
 # Anisotropy: major-axis azimuth (degrees clockwise from N) and minor/major
-# axis ratio. Empirical variogram cutoff and lag width are left to the gstat 
-# default (1/3 of the bounding-box diagonal; cutoff/15). 
+# axis ratio. Empirical variogram cutoff and lag width are left to the gstat
+# default (1/3 of the bounding-box diagonal; cutoff/15).
 # Manuscript: BC ~90 m N-S tracks, BT ~30 m NE-SW tracks.
 sep_tracks   <- if (basin_label == "BC") 90 else 30   # nominal track separation (m)
 anis_azimuth <- if (basin_label == "BC") 0 else 45
-anis_ratio   <- 0.5
+anis_ratio   <- 0.5   # minor/major range ratio, fixed a priori (checked with directional variograms, Table S3)
+
+# --- Analysis settings (as used in the revised manuscript) ----------------
+# Directional-variogram check of the anisotropy ratio (Online Resource 1, Table S3).
+run_directional_check <- TRUE
+# Search radius of the conditional simulation: Gaussian range parameter a of
+# the major axis ("range_parameter"), applied as a circular radius; the
+# alternative is the practical range sqrt(3) * a.
+maxdist_rule <- "range_parameter"
+# Neighbourhood size shared by cross-validation and simulation.
+nmax_krige <- 50
+# Minimum nugget as a fraction of the partial sill: avoids singular kriging
+# matrices for picks that lie close together on the same survey track.
+min_nugget_frac <- 0.01
+# Depth integration of the core profiles: trapezoidal rule, profile extended
+# to 0 cm with the shallowest density; the same rule is used for the
+# upper-10-cm stocks. ("interval" = each 10-cm interval takes the density of
+# its lower sample; not used.)
+integration_rule <- "trapezoid"
+# Scenarios are reported in the order A, B in all tables and figures, as in
+# the manuscript (Table 1, Sect. 2.5).
+scenario_order <- c("A", "B")
+# Analytical precision.
+# TC: relative SD from 166 duplicate pairs, by TC concentration class and
+# pooled over all pairs (pooled RSD cited in Sect. 2.3).
+# TOC: relative SD of a reference standard (n = 21).
+rsd_tc_classes <- data.frame(
+  TC_class_wt_pct = c("< 2", "2-5", "5-10", "> 10"),
+  lower           = c(0, 2, 5, 10),
+  n_pairs         = c(7, 30, 39, 90),
+  RSD_pct         = c(4.6, 3.1, 2.2, 1.0))
+rsd_tc_pooled_pct <- 2.1
+rsd_toc   <- 0.034
+n_toc_std <- 21
+stopifnot(sum(rsd_tc_classes$n_pairs) == 166)
 
 # Basin-specific data files
 f_surface <- paste0(basin_label, "_surface.csv")
 f_bottom  <- paste0(basin_label, "_bottom.csv")
 f_core    <- paste0(basin_label, "_core.csv")
 f_outline <- paste0(basin_label, "_area.shp")
+
+# Tables for Online Resource 1 are written as CSV. Row
+# names, where present, become the first column ("item").
+esm_csv <- function(x, name){
+  x <- as.data.frame(x, check.names = FALSE)
+  rn <- rownames(x)
+  if (!identical(rn, as.character(seq_len(nrow(x))))) x <- cbind(item = rn, x)
+  write.csv(x, file.path(out_tab, paste0(name, "_", basin_label, ".csv")), row.names = FALSE)
+}
 ```
 
 # Data
@@ -87,7 +180,8 @@ f_outline <- paste0(basin_label, "_area.shp")
 ```{r data}
 sup  <- read.csv(f_surface)    # basin floor (x, y, z)
 fon  <- read.csv(f_bottom)     # basal acoustic horizon, base of post-glacial sediment fill (x, y, z)
-core <- read.csv(f_core)       # composite core: depth, DBD, TC, TOC
+core <- read.csv(f_core, check.names = FALSE)   # composite core: depth, DBD, TC, TOC (+ OCTe, OCAq)
+names(core) <- trimws(names(core))
 shp  <- vect(f_outline)        # basin outline
 
 stopifnot(all(c("x", "y", "z") %in% colnames(sup)))
@@ -95,31 +189,54 @@ stopifnot(all(c("x", "y", "z") %in% colnames(fon)))
 stopifnot(all(c("depth", "DBD", "TC", "TOC") %in% colnames(core)))
 ```
 
-```{r picked-thickness-envelope}
+```{r picked-thickness}
 # Pair seafloor and basal-horizon picks by nearest neighbour, with a tight
 # distance window. This works whether the two files share (x, y) exactly
 # (BC: distances ~ 0) or only sample the same survey line at different
-# along-track positions (BT). The resulting envelope of fill thickness is
+# along-track positions (BT). The resulting maximum picked fill thickness is
 # then used to clip the conditional simulation downstream.
 
-picks_sup <- st_as_sf(sup, coords = c("x", "y"), crs = 32718)
-picks_fon <- st_as_sf(fon, coords = c("x", "y"), crs = 32718)
+# Duplicate coordinates are removed before pairing, as in the variogram and
+# cross-validation data (Table S2), so that n_pairs cannot exceed the number
+# of basal-horizon picks. Shoreline points (z = 0) condition the simulation
+# at the basin margin but are not acoustic picks: they stay in sup/fon for
+# the simulation and are excluded here from the picked-thickness statistics
+# (n, median). The maximum picked thickness is not affected by this filter.
+zero_tol <- 1e-6
+sup_u <- sup[!duplicated(sup[, c("x", "y")]), ]
+fon_u <- fon[!duplicated(fon[, c("x", "y")]), ]
+
+picks_sup <- st_as_sf(sup_u, coords = c("x", "y"), crs = 32718)
+picks_fon <- st_as_sf(fon_u, coords = c("x", "y"), crs = 32718)
 nn        <- st_nearest_feature(picks_fon, picks_sup)
 dist_nn   <- as.numeric(st_distance(picks_fon, picks_sup[nn, ], by_element = TRUE))
 
-picks <- data.frame(x       = fon$x,
-                    y       = fon$y,
-                    z_sup   = sup$z[nn],
-                    z_fon   = fon$z,
+picks <- data.frame(x       = fon_u$x,
+                    y       = fon_u$y,
+                    z_sup   = sup_u$z[nn],
+                    z_fon   = fon_u$z,
                     dist_m  = dist_nn)
-picks <- picks[picks$dist_m <= 5, ]   # pairing window (m)
+picks <- picks[picks$dist_m <= 5, ]                 # pairing window (m)
+picks <- picks[abs(picks$z_fon) > zero_tol, ]       # drop shoreline points
 picks$thick_picked <- picks$z_sup - picks$z_fon
 
 thick_picked_max <- max(picks$thick_picked, na.rm = TRUE)
 
 if (!is.finite(thick_picked_max) || thick_picked_max <= 0) {
-  stop("Picked thickness envelope is not valid. Check sup/fon CSVs and the CRS.")
+  stop("Picked fill thickness is not valid. Check sup/fon CSVs and the CRS.")
 }
+stopifnot(nrow(picks) <= nrow(fon_u))
+
+# Diagnostic counts: raw rows, duplicates, shoreline points (z = 0) in each
+# file, and pairs used for the picked-thickness statistics.
+pick_counts <- data.frame(
+  file           = c("basin floor (sup)", "basal horizon (fon)"),
+  n_raw          = c(nrow(sup), nrow(fon)),
+  n_duplicates   = c(nrow(sup) - nrow(sup_u), nrow(fon) - nrow(fon_u)),
+  n_unique       = c(nrow(sup_u), nrow(fon_u)),
+  n_shoreline_z0 = c(sum(abs(sup_u$z) <= zero_tol), sum(abs(fon_u$z) <= zero_tol)))
+knitr::kable(pick_counts, caption = paste0("Basin ", basin_label,
+  ": picks per file, duplicate coordinates and shoreline points (z = 0)"))
 
 data.frame(n_pairs  = nrow(picks),
            min_m    = round(min(picks$thick_picked,  na.rm = TRUE), 2),
@@ -142,7 +259,7 @@ fon_sp <- fon_sp[!duplicated(coordinates(fon_sp)), ]
 # validated by sweeping over spherical, exponential and Gaussian models
 # with and without first-order detrending for the four surfaces (BC and
 # BT, basin floor and basal acoustic horizon); the Gaussian model without
-# detrending converged consistently for all four. Empirical variograms use 
+# detrending converged consistently for all four. Empirical variograms use
 # the gstat automatic cutoff (1/3 of the bounding-box diagonal) and lag width (cutoff / 15).
 # Multi-start fitting (four initial range values scaled to the empirical
 # variogram maximum lag) is used to avoid local minima.
@@ -164,7 +281,7 @@ fit_with_restarts <- function(vg, var_z, anis, min_nugget_frac = 0.01) {
   best_fit <- NULL; best_sse <- Inf
   for (ir in init_ranges) {
     # fit.method = 7: weighted least squares, weights proportional to
-    # Npairs / gamma^2 (the gstat/Cressie default weighting scheme).
+    # Npairs / h^2 (the gstat default weighting scheme).
     f <- tryCatch(
       fit.variogram(vg,
         vgm(psill = 0.7 * var_z, model = "Gau", range = ir,
@@ -203,44 +320,121 @@ fit_with_restarts <- function(vg, var_z, anis, min_nugget_frac = 0.01) {
 }
 
 fit_sup <- fit_with_restarts(vg_sup, var_sup,
-                             anis = c(anis_azimuth, anis_ratio))
+                             anis = c(anis_azimuth, anis_ratio),
+                             min_nugget_frac = min_nugget_frac)
 fit_fon <- fit_with_restarts(vg_fon, var_fon,
-                             anis = c(anis_azimuth, anis_ratio))
+                             anis = c(anis_azimuth, anis_ratio),
+                             min_nugget_frac = min_nugget_frac)
 
 stopifnot(!is.null(fit_sup), !is.null(fit_fon))
 
-cv_sup <- krige.cv(z ~ 1, sup_sp, model = fit_sup, nmax = 40, nmin = 5)
-cv_fon <- krige.cv(z ~ 1, fon_sp, model = fit_fon, nmax = 40, nmin = 5)
+cv_sup <- krige.cv(z ~ 1, sup_sp, model = fit_sup, nmax = nmax_krige, nmin = 5)
+cv_fon <- krige.cv(z ~ 1, fon_sp, model = fit_fon, nmax = nmax_krige, nmin = 5)
 
+# Cross-validation statistics are computed on the acoustic picks only.
+# Shoreline points (z = 0) condition the simulation, but they lie among other
+# z = 0 points at the basin edge and are predicted almost exactly, which would
+# lower RMSE and raise R2.
+cv_acoustic <- function(cv) cv[abs(cv$observed) > zero_tol, ]
 metrics <- function(cv){
   res <- cv$residual
-  c(RMSE = sqrt(mean(res^2, na.rm = TRUE)),
+  c(n    = sum(is.finite(res)),
+    RMSE = sqrt(mean(res^2, na.rm = TRUE)),
     ME   = mean(res, na.rm = TRUE),
     R2   = cor(cv$observed, cv$var1.pred, use = "complete.obs")^2)
 }
-cv_table <- rbind("basin floor"   = metrics(cv_sup),
-                  "basal horizon" = metrics(cv_fon))
-knitr::kable(round(cv_table, 3),
+cv_table <- rbind("basin floor"   = metrics(cv_acoustic(cv_sup)),
+                  "basal horizon" = metrics(cv_acoustic(cv_fon)))
+cv_table[, c("RMSE", "ME", "R2")] <- round(cv_table[, c("RMSE", "ME", "R2")], 3)
+knitr::kable(cv_table,
              caption = paste0("Basin ", basin_label,
-                              ": leave-one-out cross-validation (Supplementary)."))
+                              ": leave-one-out cross-validation at the acoustic picks ",
+                              "(shoreline points excluded; RMSE and ME in m)."))
+esm_csv(cv_table, "TabS2_cross_validation")
 
-fit_table <- rbind(
-  "basin floor"   = c(nugget = if (any(fit_sup$model == "Nug")) fit_sup$psill[fit_sup$model == "Nug"] else 0,
-                      psill  = sum(fit_sup$psill[fit_sup$model != "Nug"]),
-                      range  = max(fit_sup$range[fit_sup$model != "Nug"])),
-  "basal horizon" = c(nugget = if (any(fit_fon$model == "Nug")) fit_fon$psill[fit_fon$model == "Nug"] else 0,
-                      psill  = sum(fit_fon$psill[fit_fon$model != "Nug"]),
-                      range  = max(fit_fon$range[fit_fon$model != "Nug"])))
-knitr::kable(round(fit_table, 2),
+# Search radius for the conditional simulation (maxdist_rule, see settings):
+# range parameter a of the major axis, used as a circular radius.
+md_factor   <- if (maxdist_rule == "practical_range") sqrt(3) else 1
+maxdist_sup <- md_factor * max(fit_sup$range[fit_sup$model != "Nug"])
+maxdist_fon <- md_factor * max(fit_fon$range[fit_fon$model != "Nug"])
+
+# Table S1: fitted parameters (major axis) and the settings used in the
+# simulation. Gaussian model: gstat range parameter a; practical range sqrt(3) a.
+par_row <- function(f, maxd) {
+  a <- max(f$range[f$model != "Nug"])
+  c(nugget_m2        = if (any(f$model == "Nug")) f$psill[f$model == "Nug"] else 0,
+    partial_sill_m2  = sum(f$psill[f$model != "Nug"]),
+    range_a_m        = a,
+    practical_range_m = sqrt(3) * a,
+    search_radius_m  = maxd)
+}
+fit_table <- rbind("basin floor"   = par_row(fit_sup, maxdist_sup),
+                   "basal horizon" = par_row(fit_fon, maxdist_fon))
+fit_table <- data.frame(model = "Gaussian", round(fit_table, 2),
+                        azimuth_deg = anis_azimuth, anis_ratio = anis_ratio,
+                        nmax = nmax_krige, grid_cell_m = sep_tracks / 3,
+                        check.names = FALSE)
+stopifnot(all(fit_table$search_radius_m == fit_table$range_a_m) || maxdist_rule != "range_parameter")
+knitr::kable(fit_table,
              caption = paste0("Basin ", basin_label,
-                              ": fitted Gaussian variogram parameters."))
+                              ": fitted Gaussian variogram parameters (major axis) and ",
+                              "simulation settings. range_a = gstat range parameter a; ",
+                              "practical_range = sqrt(3) a. Anisotropy ratio fixed a priori. ",
+                              "Weighted least squares, four initial ranges, minimum nugget ",
+                              min_nugget_frac * 100, "% of the partial sill."))
+esm_csv(fit_table, "TabS1_variogram_parameters")
+```
+
+```{r directional-variograms, eval=run_directional_check}
+# Check of the fixed anisotropy ratio (Online Resource 1, Table S3). Directional
+# variograms are fitted separately along and across the basin axis; the ratio of
+# fitted ranges is compared with the fixed value (anis_ratio).
+dir_fit <- function(sp, label){
+  vg_d <- variogram(z ~ 1, sp, alpha = c(anis_azimuth, anis_azimuth + 90), tol.hor = 22.5)
+  out <- lapply(split(vg_d, vg_d$dir.hor), function(v){
+    class(v) <- c("gstatVariogram", "data.frame")
+    f <- tryCatch(fit.variogram(v, vgm(psill = 0.7 * max(v$gamma), model = "Gau",
+                                       range = 0.4 * max(v$dist), nugget = 0.05 * max(v$gamma)),
+                                fit.method = 7), error = function(e) NULL)
+    a <- if (is.null(f)) NA_real_ else max(f$range[f$model != "Nug"])
+    # A fitted range beyond twice the largest lag means that the directional
+    # variogram reaches no sill (trend along that direction): range not defined.
+    if (is.finite(a) && a > 2 * max(v$dist)) a <- NA_real_
+    a
+  })
+  data.frame(horizon = label, direction_deg = as.numeric(names(out)),
+             range_a = unlist(out), row.names = NULL)
+}
+dir_tab <- rbind(dir_fit(sup_sp, "basin floor"), dir_fit(fon_sp, "basal horizon"))
+ratio_tab <- do.call(rbind, lapply(split(dir_tab, dir_tab$horizon), function(d)
+  data.frame(horizon = d$horizon[1],
+             range_major_m = d$range_a[d$direction_deg == anis_azimuth],
+             range_minor_m = d$range_a[d$direction_deg == anis_azimuth + 90],
+             ratio_estimated = d$range_a[d$direction_deg == anis_azimuth + 90] /
+                               d$range_a[d$direction_deg == anis_azimuth],
+             ratio_fixed = anis_ratio,
+             note = if (is.na(d$range_a[d$direction_deg == anis_azimuth]))
+                      "no sill along the basin axis" else "")))
+ratio_tab <- ratio_tab[match(c("basin floor", "basal horizon"), ratio_tab$horizon), ]
+rownames(ratio_tab) <- NULL
+knitr::kable(ratio_tab, digits = 2, row.names = FALSE,
+             caption = paste0("Basin ", basin_label,
+                              ": anisotropy ratio from directional variograms vs fixed value."))
+esm_csv(transform(ratio_tab, range_major_m = round(range_major_m, 1),
+                  range_minor_m = round(range_minor_m, 1),
+                  ratio_estimated = round(ratio_estimated, 2)),
+        "TabS3_directional_variograms")
 ```
 
 ```{r variogram-figure, fig.width=7, fig.height=4, fig.cap=paste0("Basin ", basin_label, ": empirical (points) and fitted Gaussian (line) variograms for the basin floor and basal acoustic horizon. Point size scales with the number of pairs per lag.")}
 
-# Fitted-model lines, evaluated to the maximum observed lag
-vline_sup <- variogramLine(fit_sup, maxdist = max(vg_sup$dist))
-vline_fon <- variogramLine(fit_fon, maxdist = max(vg_fon$dist))
+# Fitted-model lines, evaluated to the maximum observed lag. fit.variogram
+# evaluates an anisotropic model in the direction of the sample variogram; an
+# omnidirectional sample variogram carries dir.hor = 0 (N-S). The line is drawn
+# in the same direction (dir = c(0, 1, 0)); the variogramLine default (E-W)
+# would show a different section of the anisotropic model.
+vline_sup <- variogramLine(fit_sup, maxdist = max(vg_sup$dist), dir = c(0, 1, 0))
+vline_fon <- variogramLine(fit_fon, maxdist = max(vg_fon$dist), dir = c(0, 1, 0))
 
 vg_data <- rbind(
   data.frame(dist = vg_sup$dist, gamma = vg_sup$gamma, np = vg_sup$np,
@@ -260,32 +454,34 @@ p_variogram <- ggplot(vg_data, aes(dist, gamma)) +
   facet_wrap(~ horizon, scales = "free", ncol = 2) +
   scale_size_continuous(range = c(1, 4), name = "N pairs") +
   labs(x = "Distance (m)",
-       y = expression("Semivariance ("*m^2*")")) +
-  theme_classic(base_size = 10) +
+       y = expression("Semivariance (m"^2*")")) +
+  theme_classic(base_size = 8, base_family = "Arial") +
   theme(legend.position  = "right",
         strip.background = element_blank(),
-        strip.text       = element_text(face = "bold"))
+        strip.text       = element_text(face = "bold"),
+        plot.tag         = element_text(face = "italic"))
 
 p_variogram
 ```
 
-```{r cv-figure, fig.width=8, fig.height=5.5, fig.cap="Cross-validation of the basin floor (A–C) and basal horizon (D–F): observed vs predicted, residual distribution, Q–Q (Supplementary)."}
-df_sup <- as.data.frame(cv_sup); df_fon <- as.data.frame(cv_fon)
+```{r cv-figure, fig.width=8, fig.height=5.5, fig.cap=paste0("Basin ", basin_label, ": cross-validation of the basin floor (a–c) and basal horizon (d–f): observed vs predicted depth, residual distribution and normal Q–Q plot.")}
+df_sup <- as.data.frame(cv_acoustic(cv_sup)); df_fon <- as.data.frame(cv_acoustic(cv_fon))   # acoustic picks only, as Table S2
 lims <- range(c(df_sup$observed, df_sup$var1.pred, df_fon$observed, df_fon$var1.pred), na.rm = TRUE)
 
-theme_fig <- theme_classic(base_size = 10) +
-  theme(plot.title = element_text(size = 10, face = "bold"), plot.tag.position = c(0.1, 1))
+theme_fig <- theme_classic(base_size = 8, base_family = "Arial") +
+  theme(plot.title = element_text(size = 8, face = "bold"), plot.tag.position = c(0.1, 1),
+        plot.tag = element_text(face = "italic"))
 
 op <- function(df, lab) ggplot(df, aes(observed, var1.pred)) +
   geom_point(size = 1.1, alpha = 0.7) +
   geom_abline(slope = 1, linetype = "dashed", linewidth = 0.4) +
-  coord_equal(xlim = lims, ylim = lims) + labs(title = lab, x = "Observed", y = "Predicted") + theme_fig
+  coord_equal(xlim = lims, ylim = lims) + labs(title = lab, x = "Observed (m)", y = "Predicted (m)") + theme_fig
 hh <- function(df) ggplot(df, aes(residual)) +
   geom_histogram(aes(y = after_stat(density)), bins = 20, fill = "grey85", colour = "black", linewidth = 0.3) +
   geom_density(linewidth = 0.6) + geom_vline(xintercept = 0, linewidth = 0.4) +
-  labs(title = "Residuals", x = "Residual", y = "Density") + theme_fig
+  labs(title = "Residuals", x = "Residual (m)", y = "Density") + theme_fig
 qq <- function(df) ggplot(df, aes(sample = residual)) + stat_qq(size = 1.1) + stat_qq_line(linewidth = 0.5) +
-  labs(title = "Normal Q\u2013Q", x = "Theoretical", y = "Sample") + theme_fig
+  labs(title = "Normal Q–Q", x = "Theoretical quantile", y = "Sample quantile (m)") + theme_fig
 
 (op(df_sup, "Basin floor") | hh(df_sup) | qq(df_sup)) /
   (op(df_fon, "Basal horizon") | hh(df_fon) | qq(df_fon)) + plot_annotation(tag_levels = "a") -> p_cv
@@ -305,8 +501,8 @@ proj4string(grd) <- proj4string(sup_sp)
 ```
 
 ```{r simulate, results='hide'}
-sim_sup <- krige(z ~ 1, sup_sp, grd, model = fit_sup, nsim = 1000, nmax = 50, maxdist = fit_sup$range[2])
-sim_fon <- krige(z ~ 1, fon_sp, grd, model = fit_fon, nsim = 1000, nmax = 50, maxdist = fit_fon$range[2])
+sim_sup <- krige(z ~ 1, sup_sp, grd, model = fit_sup, nsim = 1000, nmax = nmax_krige, maxdist = maxdist_sup)
+sim_fon <- krige(z ~ 1, fon_sp, grd, model = fit_fon, nsim = 1000, nmax = nmax_krige, maxdist = maxdist_fon)
 ```
 
 # Sediment thickness and basin volume
@@ -318,7 +514,7 @@ r_fon <- mask(crop(rast(sim_fon), shp), shp)
 sim_stack <- r_sup - r_fon
 sim_stack <- ifel(sim_stack < 0, 0, sim_stack)
 
-# Clip simulated thickness to the picked envelope. This is the operative
+# Cap simulated thickness at the maximum picked thickness. This is the operative
 # constraint: it forces each cell, in each realisation, to stay within the
 # range of fill thicknesses actually observed in paired picks.
 sim_stack <- ifel(sim_stack > thick_picked_max, thick_picked_max, sim_stack)
@@ -340,26 +536,30 @@ data.frame(Mean_vol_m3 = fmt(mean_vol),
            SimInt_95_vol = paste0("[", fmt(ci_vol[1]), " - ", fmt(ci_vol[2]), "]"))
 ```
 
-```{r thickness-figure, fig.width=7.5, fig.height=6, fig.cap=paste0("Basin ", basin_label, ": (A) mean simulated sediment thickness, (B) thickness uncertainty (SD), (C) Monte Carlo volume distribution.")}
+```{r thickness-figure, fig.width=7.5, fig.height=6, fig.cap=paste0("Basin ", basin_label, ": (a) mean simulated sediment thickness, (b) standard deviation of thickness between the 1000 realisations, (c) distribution of basin sediment volume across the realisations (solid line: mean; dashed lines: 95% simulation interval).")}
 r_mean <- app(sim_stack, mean, na.rm = TRUE)
 r_sd   <- app(sim_stack, function(x) sd(x, na.rm = TRUE))
 df_mean <- as.data.frame(r_mean, xy = TRUE, na.rm = TRUE); colnames(df_mean)[3] <- "thick"
 df_sd   <- as.data.frame(r_sd,   xy = TRUE, na.rm = TRUE); colnames(df_sd)[3]   <- "sd"
 
-theme_fig2 <- theme_classic(base_size = 10) +
-  theme(plot.title = element_text(size = 10, face = "bold"), plot.tag.position = c(0.08, 1))
+theme_fig2 <- theme_classic(base_size = 8, base_family = "Arial") +
+  theme(plot.title = element_text(size = 8, face = "bold"), plot.tag.position = c(0.08, 1),
+        plot.tag = element_text(face = "italic"))
 
-pA <- ggplot(df_mean, aes(x, y, fill = thick)) + geom_raster() + scale_fill_viridis_c() +
+pA <- ggplot(df_mean, aes(x, y, fill = thick)) + geom_raster() +
+  scale_fill_viridis_c(name = "Thickness (m)") +
   coord_equal() + ggtitle("Mean thickness") + labs(x = "East (m)", y = "North (m)") +
   scale_x_continuous(n.breaks = 3) + theme_fig2
-pB <- ggplot(df_sd, aes(x, y, fill = sd)) + geom_raster() + scale_fill_viridis_c() +
-  coord_equal() + ggtitle("Uncertainty") + labs(x = "East (m)", y = "North (m)") +
+pB <- ggplot(df_sd, aes(x, y, fill = sd)) + geom_raster() +
+  scale_fill_viridis_c(name = "SD (m)") +
+  coord_equal() + ggtitle("Standard deviation") + labs(x = "East (m)", y = "North (m)") +
   scale_x_continuous(n.breaks = 3) + theme_fig2
 pC <- ggplot(data.frame(volume = vol_values), aes(volume)) +
   geom_histogram(bins = 30, fill = "grey70") +
   geom_vline(xintercept = mean_vol, linewidth = 0.8) +
   geom_vline(xintercept = ci_vol, linetype = "dashed", linewidth = 0.6) +
-  labs(x = "Volume (m\u00b3)", y = "Frequency", title = "Volume distribution") + theme_fig2
+  scale_x_continuous(labels = function(x) x / 1e6) +
+  labs(x = expression("Volume (10"^6*" m"^3*")"), y = "Frequency", title = "Volume distribution") + theme_fig2
 
 p_thickness <- (pA | pB) / pC + plot_layout(heights = c(3, 1)) + plot_annotation(tag_levels = "a")
 
@@ -374,11 +574,14 @@ taken as the difference: TIC = TC − TOC. Dry bulk density (DBD) is converted t
 kg m^-3^ by multiplying by 1000. Organic and inorganic carbon densities are
 obtained by multiplying DBD by TOC and TIC, each divided by 100 (TOC and TIC are
 recorded as weight percent). Each density profile is integrated over depth to
-give cumulative organic and inorganic carbon (kg m^-2^).
+give cumulative organic and inorganic carbon (kg m^-2^) with the trapezoidal
+rule; the shallowest density is extended to 0 cm. The same rule is used for the
+upper-10-cm stocks of the gravity cores.
 
 ```{r core-profile}
 core <- core[order(core$depth), ]
 core <- core[!duplicated(core$depth), ]
+core_obs <- core                                  # measured samples only (used in the profile figures)
 
 core$rho_kg_m3 <- core$DBD * 1000        # dry bulk density (kg m-3)
 core$TIC        <- core$TC - core$TOC      # inorganic carbon (wt%) = TC - OC
@@ -387,32 +590,99 @@ core$fIC       <- core$TIC / 100          # TIC mass fraction
 core$dens_C    <- core$rho_kg_m3 * core$fC    # TOC density (kg C m-3)
 core$dens_IC   <- core$rho_kg_m3 * core$fIC   # TIC density (kg C m-3)
 
-dz          <- diff(core$depth) / 100        # m (depth in cm)
-core$C_acum  <- cumsum(c(0, core$dens_C[-1]  * dz))
-core$IC_acum <- cumsum(c(0, core$dens_IC[-1] * dz))
+stopifnot(integration_rule %in% c("interval", "trapezoid"))
+if (integration_rule == "trapezoid" && core$depth[1] > 0) {
+  top <- core[1, ]; top$depth <- 0            # shallowest density extended to 0 cm
+  core <- rbind(top, core)
+}
+dz <- diff(core$depth) / 100                  # m (depth in cm)
+if (integration_rule == "interval") {
+  core$C_acum  <- cumsum(c(0, core$dens_C[-1]  * dz))
+  core$IC_acum <- cumsum(c(0, core$dens_IC[-1] * dz))
+} else {
+  trap <- function(d) cumsum(c(0, (head(d, -1) + tail(d, -1)) / 2 * dz))
+  core$C_acum  <- trap(core$dens_C)
+  core$IC_acum <- trap(core$dens_IC)
+}
 ```
 
-```{r core-figure, fig.width=8, fig.height=4, fig.cap=paste0("Basin ", basin_label, ": down-core organic and inorganic volumetric carbon density (kg C m-3) and cumulative carbon (kg C m-2).")}
-p1 <- ggplot(core, aes(dens_C,  depth)) + geom_path() + scale_y_reverse() +
-  labs(x = "TOC density (kg C m-3)", y = "Depth (cm)") + theme_fig2
-p2 <- ggplot(core, aes(dens_IC, depth)) + geom_path() + scale_y_reverse() +
-  labs(x = "TIC density (kg C m-3)", y = "") + theme_fig2
-p3 <- ggplot(core, aes(C_acum,  depth)) + geom_path(linewidth = 1) + scale_y_reverse() +
-  labs(x = "Cumulative TOC (kg C m-2)", y = "") + theme_fig2
-p4 <- ggplot(core, aes(IC_acum, depth)) + geom_path(linewidth = 1) + scale_y_reverse() +
-  labs(x = "Cumulative TIC (kg C m-2)", y = "") + theme_fig2
-p_core <- (p1 | p2 | p3 | p4) + plot_annotation(tag_levels = "a")
+## Carbon contents of all cores (wt%; Online Resource 1, Fig. S4)
 
-p_core
+Organic and inorganic carbon contents (wt% of dry sediment) of the composite
+depocentre core and of the three gravity cores of the basin. Gravity cores
+without TOC measurements are shown in the TC panel only. The gravity core that
+forms the top of the composite core is identified by matching its shallowest
+TC value with that of the composite core. Points mark the sampled depths.
+
+```{r profiles-wt-table}
+grav <- read.csv("Gravities_BC_BT.csv")    # cores, depth, DBD, TC, TOC
+grav <- grav[grepl(paste0("^", basin_label), grav$cores), ]   # this basin only
+stopifnot(nrow(grav) > 0, all(c("cores", "depth", "DBD", "TC", "TOC") %in% names(grav)))
+grav$TIC <- grav$TC - grav$TOC
+grav_res <- do.call(rbind, by(grav, grav$cores, function(d) data.frame(
+  core          = d$cores[1],
+  n_samples     = nrow(d),
+  length_cm     = max(d$depth),
+  n_upper_10cm  = sum(d$depth <= 10.5),
+  TOC_measured  = any(is.finite(d$TOC)))))
+rownames(grav_res) <- NULL
+
+top_comp  <- core_obs[which.min(core_obs$depth), ]
+grav_top  <- grav[ave(grav$depth, grav$cores, FUN = min) == grav$depth, ]
+comp_grav <- grav_top$cores[abs(grav_top$TC - top_comp$TC) < 0.02]
+grav_res$top_of_composite <- grav_res$core %in% comp_grav
+
+knitr::kable(grav_res, caption = paste0("Basin ", basin_label,
+  ": gravity cores, number and depth of samples, TOC availability."))
+```
+
+```{r profiles-wt-figure, fig.width=8, fig.height=4.2, fig.cap=paste0("Basin ", basin_label, ": carbon contents (wt% of dry sediment). (a) Composite depocentre core, TOC and TIC (TIC = TC - TOC). (b-d) Gravity cores: TOC, TIC and TC. Points mark sampled depths; gravity cores without TOC measurements appear in (d) only.", if (length(comp_grav)) paste0(" ", paste(comp_grav, collapse = ", "), " is the top of the composite core.") else "")}
+core_long <- rbind(
+  data.frame(depth = core_obs$depth, value = core_obs$TOC, var = "TOC"),
+  data.frame(depth = core_obs$depth, value = core_obs$TC - core_obs$TOC, var = "TIC"))
+core_long$var <- factor(core_long$var, levels = c("TOC", "TIC"))
+
+pa <- ggplot(core_long, aes(value, depth / 100, linetype = var, colour = var)) +
+  geom_path(linewidth = 0.5) + geom_point(size = 0.8) +
+  scale_y_reverse() +
+  scale_colour_manual(values = c(TOC = "black", TIC = "grey55"), name = NULL) +
+  scale_linetype_manual(values = c(TOC = "solid", TIC = "22"), name = NULL) +
+  labs(x = "Carbon content (wt%)", y = "Depth (m)", title = "Composite core") +
+  theme_fig2 + theme(legend.position = c(0.75, 0.12))
+
+grav_cols   <- setNames(c("#2a78d6", "#eb6834", "#1baf7a")[seq_along(unique(grav$cores))],
+                        sort(unique(grav$cores)))
+grav_shapes <- setNames(c(16, 17, 15)[seq_along(grav_cols)], names(grav_cols))
+gplot <- function(v, ttl, ylab = "", legend = FALSE){
+  d <- grav[is.finite(grav[[v]]), ]
+  # all cores as factor levels, so that the three panels share one legend
+  d$cores <- factor(d$cores, levels = names(grav_cols))
+  ggplot(d, aes(.data[[v]], depth, colour = cores, shape = cores, group = cores)) +
+    geom_path(linewidth = 0.5) + geom_point(size = 2) +
+    scale_y_reverse(limits = c(max(grav$depth), 0)) +
+    # one legend for the gravity cores, from the TC panel (all cores have TC)
+    scale_colour_manual(values = grav_cols, name = NULL, drop = FALSE,
+                        guide = if (legend) "legend" else "none") +
+    scale_shape_manual(values = grav_shapes, name = NULL, drop = FALSE,
+                       guide = if (legend) "legend" else "none") +
+    labs(x = paste0(v, " (wt%)"), y = ylab, title = ttl) + theme_fig2
+}
+pb <- gplot("TOC", "Gravity cores", "Depth (cm)")
+pc <- gplot("TIC", "")
+pd <- gplot("TC",  "", legend = TRUE)
+
+p_wt <- (pa | pb | pc | pd) + plot_layout(guides = "collect") +
+  plot_annotation(tag_levels = "a") & theme(legend.position = "bottom")
+p_wt
 ```
 
 # Basin carbon stock (full sediment column)
 
 The carbon held in a column of thickness *H* is the cumulative carbon profile
 evaluated at *H* (kg C m^-2^). Below the deepest sample, density is held
-constant at the deepest measured value (this rule is supported by the
-down-core stabilisation of TOC and TIC densities noted in the manuscript from
-7.5 m in BC and 8.0 m in BT; Fig. 3). The per-cell areal carbon density is
+constant at the deepest measured value (Scenario A); Scenario B, which assigns
+zero carbon below the core base, is computed in the stratigraphic scenarios
+section below. The per-cell areal carbon density is
 then multiplied by the same effective cell area used for the volume, and the
 resulting cell inventories are summed over the basin for each of the 1000
 realisations. Evaluated at the core base, the same profile gives the
@@ -437,7 +707,9 @@ areal_IC <- function(H_m, cap_cm = Inf){
   acc_IC(pmin(H_cm, H_core_max_cm)) + pmax(H_cm - H_core_max_cm, 0) / 100 * dens_IC_deep
 }
 
-# sanity check: must reproduce the core inventory at the core base
+# Check: the profile must reproduce the core inventory at the core base
+stopifnot(abs(areal_C(H_core_max_cm / 100)  - max(core$C_acum))  < 1e-6,
+          abs(areal_IC(H_core_max_cm / 100) - max(core$IC_acum)) < 1e-6)
 c(TOC_core_kgm2 = areal_C(H_core_max_cm / 100),
   TIC_core_kgm2 = areal_IC(H_core_max_cm / 100))
 ```
@@ -445,6 +717,13 @@ c(TOC_core_kgm2 = areal_C(H_core_max_cm / 100),
 ```{r basin-stock}
 H_mat <- values(sim_stack)        # cells x 1000 thickness (m)
 w_vec <- values(w)[, 1]           # cells effective area (m2)
+
+# Check: the area over which thickness is integrated equals the basin area
+# (boundary cells retained by mask() must carry their fractional coverage).
+area_integrated <- sum(w_vec[is.finite(H_mat[, 1])], na.rm = TRUE)
+c(area_real_m2 = round(area_real), area_integrated_m2 = round(area_integrated),
+  ratio = round(area_integrated / area_real, 4))
+stopifnot(abs(area_integrated / area_real - 1) < 0.01)
 
 oc_areal <- apply(H_mat, 2, areal_C)
 ic_areal <- apply(H_mat, 2, areal_IC)
@@ -460,8 +739,6 @@ IC_results <- c(mean = mean(stock_IC_ton),
                 low95 = quantile(stock_IC_ton, 0.025), high95 = quantile(stock_IC_ton, 0.975))
 names(C_results) <- names(IC_results) <- c("mean", "low95", "high95")
 
-OC_areal_basin <- mean(stock_C)  / area_real
-IC_areal_basin <- mean(stock_IC) / area_real
 
 data.frame(
   TOC_stock_ton = fmt(C_results["mean"]),
@@ -472,34 +749,12 @@ data.frame(
 )
 ```
 
-```{r basin-stock-checks}
-# convergence check: depth-resolved stock vs mean-density x volume (should be ~1)
-crosscheck_C_ton <- mean(vol_values) * mean(core$dens_C) / 1e3
 
-# basin-mean fill thickness and bulk (volumetric) carbon density, for
-# comparison with the areal densities above (manuscript §3.2: 29.0 kg m-3 in
-# BC, 26.5 kg m-3 in BT)
-mean_thick    <- mean_vol / area_real                                 # m
-vol_c_density <- (OC_areal_basin + IC_areal_basin) / mean_thick       # kg m-3
+## Fill below the core base
 
-c(TOC_areal_basin_kgm2 = round(OC_areal_basin, 1),
-  TIC_areal_basin_kgm2 = round(IC_areal_basin, 1),
-  mean_thick_m         = round(mean_thick, 2),
-  vol_c_density_kgm3   = round(vol_c_density, 1),
-  convergence_ratio    = round(as.numeric(crosscheck_C_ton / C_results["mean"]), 3))
-```
-
-## Extrapolation diagnostics: fraction of the fill below the core base
-
-For columns thicker than the deepest sample, the carbon-density profile is
-extended with the deepest measured value. The diagnostic below reports, across
-the 1000 thickness realisations, (i) the fraction of basin area for which the
-extrapolation is active, (ii) the fraction of sediment volume that sits below
-the core base (the quantity that actually affects the stock — only this part of
-the column is filled with the constant deepest density), (iii) the basin
-thickness maximum, and (iv) the maximum excess over the core base. The map
-shows the per-cell probability of being thicker than the core base across the
-1000 realisations.
+Fraction of basin area and sediment volume below the depocentre core base,
+across the 1000 thickness realisations (Table 1 of the manuscript). Only this
+part of the column depends on the stratigraphic scenario.
 
 ```{r extrapolation-metrics}
 H_core_max_m <- H_core_max_cm / 100      # core base in metres
@@ -514,18 +769,12 @@ A_in   <- sum(a_in)
 extrap_per_real <- vapply(seq_len(ncol(H_in)), function(i){
   th <- H_in[, i]; th[is.na(th)] <- 0
   c(area_frac  = sum(a_in[th > H_core_max_m]) / A_in,
-    vol_frac   = sum(pmax(th - H_core_max_m, 0) * a_in) / sum(th * a_in),
-    max_thick  = max(th),
-    max_excess = max(th - H_core_max_m))
-}, numeric(4))
+    vol_frac   = sum(pmax(th - H_core_max_m, 0) * a_in) / sum(th * a_in))
+}, numeric(2))
 extrap_per_real <- as.data.frame(t(extrap_per_real))
 
-# --- Per-cell statistics across the 1000 realisations -------------------
-cell_mean <- rowMeans(H_in, na.rm = TRUE)
-cell_p95  <- apply(H_in, 1, quantile, probs = 0.95, na.rm = TRUE)
-
-# --- Table 1: extrapolation fractions (95% simulation interval across the
-#             1000 realisations) ------------------------------------------
+# --- Extrapolation fractions (95% simulation interval across the
+#     1000 realisations) --------------------------------------------------
 extrap_fractions <- data.frame(
   Metric = c("Area extrapolated (%)",
              "Volume extrapolated (%)"),
@@ -543,110 +792,35 @@ knitr::kable(extrap_fractions,
                    "below the depocentre core base (", round(H_core_max_m, 2),
                    " m). 95% simulation interval across the 1000 SGS realisations."))
 
-# --- Table 2: thickness statistics ---------------------------------------
-# Three statistics are reported because they answer different questions:
-#   (a) Max cell-mean thickness     : deepest expected thickness anywhere in
-#                                     the basin. Matches the mean-thickness map.
-#   (b) Max cell-P95 thickness      : conservative upper bound; the 95th
-#                                     percentile of the deepest cell.
-#   (c) Per-realisation max (mean)  : average of the per-realisation maxima.
-#                                     Heavy-tail-sensitive; reflects sporadic
-#                                     extreme cells in individual realisations
-#                                     rather than the expected basin maximum.
-thickness_stats <- data.frame(
-  Statistic = c("Max cell-mean thickness (m)",
-                "Max cell-P95 thickness (m)",
-                "Per-realisation maximum thickness (m)",
-                "Maximum excess over core base (m), per-realisation"),
-  Value     = c(round(max(cell_mean), 2),
-                round(max(cell_p95),  2),
-                round(mean(extrap_per_real$max_thick),  2),
-                round(mean(extrap_per_real$max_excess), 2)),
-  SimInt_lo = c(NA_real_,
-                NA_real_,
-                round(quantile(extrap_per_real$max_thick,  0.025), 2),
-                round(quantile(extrap_per_real$max_excess, 0.025), 2)),
-  SimInt_hi = c(NA_real_,
-                NA_real_,
-                round(quantile(extrap_per_real$max_thick,  0.975), 2),
-                round(quantile(extrap_per_real$max_excess, 0.975), 2)))
-
-knitr::kable(thickness_stats,
-  caption = paste0("Basin ", basin_label,
-                   ": thickness statistics. The first two are single-value ",
-                   "summaries over the ensemble (no interval); the last two ",
-                   "are per-realisation quantities with 95% simulation ",
-                   "interval across the 1000 SGS realisations. The per-",
-                   "realisation maximum is sensitive to heavy tails in the ",
-                   "conditional simulation ",
-                   "and is shown for diagnosis; the figure of mean simulated ",
-                   "thickness corresponds to the max cell-mean."))
 ```
 
-```{r extrapolation-prob-map, fig.width=6, fig.height=5, fig.cap=paste0("Basin ", basin_label, ": per-cell probability that simulated sediment thickness exceeds the core base across the 1000 realisations.")}
-extrap_prob <- rep(NA_real_, length(w_vec))
-extrap_prob[inside] <- rowMeans(H_in > H_core_max_m, na.rm = TRUE)
-
-r_extrap_prob <- sim_stack[[1]]
-values(r_extrap_prob) <- extrap_prob
-names(r_extrap_prob)  <- "extrap_prob"
-
-df_ep <- as.data.frame(r_extrap_prob, xy = TRUE, na.rm = TRUE)
-p_extrap_prob <- ggplot(df_ep, aes(x, y, fill = extrap_prob)) +
-  geom_raster() +
-  scale_fill_viridis_c(limits = c(0, 1),
-                       name = "P(thickness > core base)") +
-  coord_equal() + labs(x = "East (m)", y = "North (m)") +
-  scale_x_continuous(n.breaks = 3) + theme_fig2
-
-p_extrap_prob
-```
-
-```{r extrapolation-thickness-histogram, fig.width=7, fig.height=4, fig.cap=paste0("Basin ", basin_label, ": distribution of mean simulated sediment thickness across cells, weighted by effective cell area. Vertical line at the depocentre core base (", round(H_core_max_m, 2), " m); cells to the right of the line require constant-density extrapolation in the stock calculation.")}
-
-H_mean_cell <- rowMeans(H_in, na.rm = TRUE)
-df_hist <- data.frame(thickness = H_mean_cell,
-                      weight    = a_in,
-                      side      = ifelse(H_mean_cell > H_core_max_m,
-                                         "Below core base (extrapolated)",
-                                         "Within cored interval"))
-
-p_thick_hist <- ggplot(df_hist, aes(x = thickness, weight = weight, fill = side)) +
-  geom_histogram(bins = 40, colour = "black", linewidth = 0.2) +
-  geom_vline(xintercept = H_core_max_m, linewidth = 0.7) +
-  annotate("text", x = H_core_max_m, y = Inf, label = " core base",
-           hjust = 0, vjust = 1.5, size = 3.2) +
-  scale_fill_manual(values = c("Within cored interval"             = "grey80",
-                               "Below core base (extrapolated)"    = "#d95f02"),
-                    name = NULL) +
-  labs(x = "Mean cell thickness (m)",
-       y = expression("Basin area ("*m^2*")")) +
-  theme_fig2 +
-  theme(legend.position = "bottom")
-
-
-p_thick_hist
-```
-
-## Stratigraphic sensitivity: bracket on the un-cored fill
+## Stratigraphic scenarios for the un-cored fill
 
 The depocentre core samples only the upper portion of the simulated acoustic
-fill. Two end-member scenarios bracket the basin stock without invoking any
-external value for the un-cored interval:
-- **A. Constant deepest measured density (default reported).** The deepest
-  cored value is extended downward through the un-cored fill. Geologically
-  justified when the deep cored facies is interpreted as continuing below the
-  core base (Rios et al., 2020).
+fill. Two scenarios are evaluated for the un-cored interval:
+
+- **A. Deepest measured density extended.** The density of the deepest cored
+  interval is extended downward to the basal acoustic horizon. The carbon
+  density of the un-cored fill is not known, so Scenario A is not an upper
+  bound.
 - **B. Cored interval only (lower bound).** The column inventory is capped at
   the core base; sediment below this depth is assigned zero carbon. This is
   the stock that the core directly supports.
 
-```{r sensitivity-stratigraphic, fig.width=6, fig.height=4.5, fig.cap=paste0("Basin ", basin_label, ": stratigraphic bracket on the basin organic (TOC) and inorganic (TIC) carbon stock. Scenario A extends the deepest measured density to the basal acoustic horizon (default). Scenario B caps the column at the depocentre core base (", round(H_core_max_m, 2), " m). Bars are means across the 1000 thickness realisations; whiskers are 95% intervals.")}
+Both scenarios are reported with their own geometric interval. No central value
+is assigned between them, and the two terms are not combined. The stocks
+computed in the section above (Basin carbon stock) correspond to Scenario A.
 
-# --- Scenario A: default (already computed) -------------------------------
-# oc_areal, ic_areal carry the upper-bound (constant deepest density) result.
-# --- Scenario B: cored-interval cap ---------------------------------------
+```{r scenarios}
 
+# --- Generic areal density with a prescribed density below the core base ---
+areal_below <- function(H_m, acc, dens_below){
+  H_cm <- H_m * 100
+  acc(pmin(H_cm, H_core_max_cm)) + pmax(H_cm - H_core_max_cm, 0) / 100 * dens_below
+}
+
+# --- Scenario A: already computed (oc_areal, ic_areal) ---------------------
+# --- Scenario B: cored-interval cap -----------------------------------------
 oc_areal_B <- apply(H_mat, 2, function(h) areal_C (h, cap_cm = H_core_max_cm))
 ic_areal_B <- apply(H_mat, 2, function(h) areal_IC(h, cap_cm = H_core_max_cm))
 
@@ -663,55 +837,178 @@ scenario_stocks <- function(oc_a, ic_a){
 }
 sA <- scenario_stocks(oc_areal,   ic_areal)
 sB <- scenario_stocks(oc_areal_B, ic_areal_B)
+sc <- list(A = sA, B = sB)[scenario_order]
+stopifnot(sB$OC["mean"] <= sA$OC["mean"], sB$IC["mean"] <= sA$IC["mean"])
 
-
-# --- Summary table --------------------------------------------------------
-ci <- function(x) paste0("[", fmt(x["low95"]), " - ", fmt(x["high95"]), "]")
-pct_default <- function(x, ref) sprintf("%+.1f%%", (x["mean"] - ref["mean"]) / ref["mean"] * 100)
+# --- Summary table (the manuscript values are in Table 1) ----------------
+ci  <- function(x) paste0("[", fmt(x["low95"]), " - ", fmt(x["high95"]), "]")
+pct <- function(x, ref) sprintf("%+.1f%%", (x - ref) / ref * 100)
+geo <- function(x) sprintf("%+.0f%% / %+.0f%%", (x["low95"] / x["mean"] - 1) * 100,
+                           (x["high95"] / x["mean"] - 1) * 100)
+sc_names <- c(A = "A. Deepest measured density extended",
+              B = "B. Cored interval only (lower bound)")
 
 sens_table <- data.frame(
-  Scenario       = c("A. Constant deepest measured density (default)",
-                     "B. Cored interval only (lower bound)"),
-  TOC_stock_ton   = c(fmt(sA$OC["mean"]),  fmt(sB$OC["mean"])),
-  TOC_SimInt_95   = c(ci(sA$OC),           ci(sB$OC)),
-  TOC_vs_default  = c("0%", pct_default(sB$OC, sA$OC)),
-  TIC_stock_ton   = c(fmt(sA$IC["mean"]),  fmt(sB$IC["mean"])),
-  TIC_SimInt_95   = c(ci(sA$IC),           ci(sB$IC)),
-  TIC_vs_default  = c("0%", pct_default(sB$IC, sA$IC)))
-
+  Scenario    = sc_names[scenario_order],
+  TOC_t       = sapply(sc, function(s) fmt(s$OC["mean"])),
+  TOC_95      = sapply(sc, function(s) ci(s$OC)),
+  TOC_geo_rel = sapply(sc, function(s) geo(s$OC)),
+  TIC_t       = sapply(sc, function(s) fmt(s$IC["mean"])),
+  TIC_95      = sapply(sc, function(s) ci(s$IC)),
+  TIC_geo_rel = sapply(sc, function(s) geo(s$IC)),
+  row.names = NULL)
 
 knitr::kable(sens_table,
   caption = paste0("Basin ", basin_label,
-                   ": stratigraphic bracket on the basin carbon stock. ",
-                   "TOC_vs_default and TIC_vs_default give the change ",
-                   "relative to the default (Scenario A)."))
+                   ": basin carbon stock under the two stratigraphic scenarios ",
+                   "(mean and 95% simulation interval, t; geo_rel = interval ",
+                   "relative to the mean of the same scenario). Scenario B is ",
+                   pct(sB$OC["mean"], sA$OC["mean"]), " (TOC) and ",
+                   pct(sB$IC["mean"], sA$IC["mean"]), " (TIC) relative to Scenario A."))
 
-# --- Plot -----------------------------------------------------------------
-df_sens <- data.frame(
-  scenario = factor(rep(c("A. Default", "B. Cored only"), 2),
-                    levels = c("A. Default", "B. Cored only")),
-  pool     = factor(rep(c("TOC", "TIC"), each = 2),
-                    levels = c("TOC", "TIC")),
-  mean     = c(sA$OC["mean"],  sB$OC["mean"],
-               sA$IC["mean"],  sB$IC["mean"]),
-  low95    = c(sA$OC["low95"], sB$OC["low95"],
-               sA$IC["low95"], sB$IC["low95"]),
-  high95   = c(sA$OC["high95"], sB$OC["high95"],
-               sA$IC["high95"], sB$IC["high95"]))
+```
 
-p_sens <- ggplot(df_sens, aes(scenario, mean, fill = pool)) +
-  geom_col(position = position_dodge(width = 0.75), width = 0.7,
-           colour = "black", linewidth = 0.2) +
-  geom_errorbar(aes(ymin = low95, ymax = high95),
-                position = position_dodge(width = 0.75), width = 0.2,
-                linewidth = 0.4) +
-  scale_y_continuous(labels = label_scientific()) +
-  scale_fill_manual(values = c("TOC" = "#1b7837", "TIC" = "#762a83")) +
-  labs(x = NULL, y = "Basin stock (t)", fill = NULL) +
-  theme_fig2 + theme(legend.position = "bottom")
+### Check: carbon density of the Late Glacial silts assigned to the un-cored fill
 
+To show how pre-transgression sediment would affect the stock, the
+un-cored fill is assigned the mean volumetric carbon density of the Late
+Glacial laminated silts at the base of the BT core (835–899 cm; Ríos et al.
+2020a). This is a single check value, reported for BC in the Discussion; it is
+not a scenario and has no interval in the manuscript. In BT the same
+calculation replaces the deepest sample with the mean of its own basal silts
+and is shown for completeness only.
 
-p_sens
+```{r LG-silt-check}
+lg <- read.csv("BT_core.csv", check.names = FALSE)
+names(lg) <- trimws(names(lg))
+lg <- lg[order(lg$depth), ]
+lg <- lg[!duplicated(lg$depth), ]
+lg_top_cm <- 835          # top of the BT laminated silts (~12.2 cal ka BP; Ríos et al. 2020a)
+lg <- lg[lg$depth >= lg_top_cm, ]
+stopifnot(nrow(lg) > 0)
+dens_C_LG  <- mean(lg$DBD * 1000 * lg$TOC / 100, na.rm = TRUE)
+dens_IC_LG <- mean(lg$DBD * 1000 * (lg$TC - lg$TOC) / 100, na.rm = TRUE)
+
+S_LG <- c(TOC = mean(colSums(apply(H_mat, 2, areal_below, acc = acc_C,
+                                   dens_below = dens_C_LG) * w_vec, na.rm = TRUE)) / 1e3,
+          TIC = mean(colSums(apply(H_mat, 2, areal_below, acc = acc_IC,
+                                   dens_below = dens_IC_LG) * w_vec, na.rm = TRUE)) / 1e3)
+
+knitr::kable(data.frame(
+  Pool               = c("TOC", "TIC"),
+  Deepest_own_kgm3   = round(c(dens_C_deep, dens_IC_deep), 2),
+  LG_silt_mean_kgm3  = round(c(dens_C_LG, dens_IC_LG), 2),
+  n_LG               = nrow(lg),
+  Stock_LG_check_t   = fmt(S_LG),
+  Stock_A_t          = fmt(c(sA$OC["mean"], sA$IC["mean"])),
+  Stock_B_t          = fmt(c(sB$OC["mean"], sB$IC["mean"]))),
+  row.names = FALSE, caption = paste0(
+  "Basin ", basin_label, ": volumetric carbon density below the core base ",
+  "(kg C m-3) and mean basin stock (t) when the un-cored fill is assigned the ",
+  "mean density of the BT Late Glacial laminated silts (>= ", lg_top_cm, " cm). ",
+  "Check value, not a scenario."))
+```
+
+## Lateral sensitivity: dependence of the basin stock on margin carbon density
+
+No position-resolved carbon data exist for either basin, so no range is
+assigned to the carbon density outside the depocentre. Instead, the
+dependence of the basin stock on that density is reported for Scenarios A and
+B. The high-thickness zone is the area where mean simulated thickness exceeds
+50% of the basin maximum (Fig. 2c, d). If the carbon density outside the zone
+is lower than the depocentre profile at the same depth by a fraction *r*, the
+basin stock decreases by
+
+ΔS / S = *r* · *k*, with *k* = S~out~ / S,
+
+the fraction of the stock held outside the high-thickness zone, computed in
+each realisation and reported as the mean of the 1000 ratios. As an
+illustration, the decrease for *r* = 50% is compared with the lower limit of
+the 95% simulation interval for sediment geometry, expressed as a percentage
+below the mean stock.
+
+```{r C01-margin-share}
+H_bar   <- values(r_mean)[, 1]
+H_ref   <- 0.5 * max(H_bar, na.rm = TRUE)
+in_zone <- is.finite(H_bar) & H_bar > H_ref     # zone: mean thickness exceeds 50% of the basin maximum
+
+# Per-realisation stocks (t): total and outside the zone
+split_stock <- function(areal){
+  tot  <- colSums(areal * w_vec, na.rm = TRUE) / 1e3
+  out  <- colSums(areal[!in_zone, , drop = FALSE] * w_vec[!in_zone], na.rm = TRUE) / 1e3
+  list(total = tot, out = out, zone = tot - out,
+       share_step = out / tot)   # k = S_out / S, one ratio per realisation
+}
+spl <- list(A = list(TOC = split_stock(oc_areal),   TIC = split_stock(ic_areal)),
+            B = list(TOC = split_stock(oc_areal_B), TIC = split_stock(ic_areal_B)))
+
+r_example <- 0.5      # illustrative reduction of the carbon density outside the zone
+q3 <- function(x) sprintf("%.2f (%.2f-%.2f)", mean(x), quantile(x, 0.025), quantile(x, 0.975))
+area_zone_frac <- sum(w_vec[in_zone], na.rm = TRUE) / sum(w_vec, na.rm = TRUE)
+c01_tab <- do.call(rbind, lapply(scenario_order, function(scn) do.call(rbind, lapply(c("TOC", "TIC"), function(pl){
+  s <- spl[[scn]][[pl]]; S <- mean(s$total); k <- mean(s$share_step)   # k = mean of the 1000 ratios
+  data.frame(Scenario  = scn, Pool = pl,
+             Stock_t   = fmt(S),
+             Zone_t    = fmt(mean(s$zone)),
+             Outside_t = fmt(mean(s$out)),
+             k         = q3(s$share_step),
+             Decrease_at_r50_pct = round(100 * r_example * k),
+             Geometry_lower_limit_pct = round(100 * (1 - unname(quantile(s$total, 0.025)) / S)))
+}))))
+knitr::kable(c01_tab, row.names = FALSE, caption = paste0(
+  "Basin ", basin_label, ": partition of the basin stock between the ",
+  "high-thickness zone (", round(area_zone_frac * 100), "% of the basin area) and the ",
+  "area outside it, Scenarios A and B. k = S_out / S, mean and 95% simulation ",
+  "interval across the 1000 thickness realisations. ",
+  "Decrease_at_r50_pct = decrease of the basin stock if carbon density outside the zone ",
+  "is 50% lower (illustration). Geometry_lower_limit_pct = lower limit of the 95% ",
+  "simulation interval, in % below the mean stock."))
+```
+
+## Uncertainty terms
+
+Each scenario is reported with two further terms, which are kept separate and
+not combined because they differ in nature: (i) sediment geometry, as the 95%
+simulation interval of the 1000 thickness realisations, conditional on the
+fitted variogram models; (ii) lateral variation of carbon density, as the
+coefficient *k* and the decrease for a 50% lower carbon density outside the
+high-thickness zone (section above). The assumption for the un-cored fill is expressed by the
+difference between Scenarios A and B. Analytical uncertainty in TC and TOC is
+not propagated; its size is tested in the Monte Carlo section below.
+
+```{r C03-budget}
+qq  <- function(x, p) unname(quantile(x, p))
+rel <- function(x, ref){ v <- round((x / ref - 1) * 100); if (v == 0) "0%" else sprintf("%+d%%", as.integer(v)) }
+budget_row <- function(scn, pl){
+  s <- spl[[scn]][[pl]]$total; m <- mean(s)
+  data.frame(
+    Scenario    = scn,
+    Pool        = pl,
+    Stock_t     = fmt(m),
+    Geometry_95 = paste0(fmt(qq(s, 0.025)), " - ", fmt(qq(s, 0.975)),
+                         " (", rel(qq(s, 0.025), m), " / ", rel(qq(s, 0.975), m), ")"),
+    k           = round(mean(spl[[scn]][[pl]]$share_step), 2))
+}
+budget_tab <- do.call(rbind, lapply(c("TOC", "TIC"), function(pl)
+  do.call(rbind, lapply(scenario_order, budget_row, pl = pl))))
+knitr::kable(budget_tab, row.names = FALSE, caption = paste0(
+  "Basin ", basin_label, ": uncertainty terms of the basin carbon stock (t) under ",
+  "Scenarios A and B. Geometry_95 = 95% simulation interval of the scenario. ",
+  "Lateral term: dS/S = r k (section above). The terms are not combined."))
+
+# TIC fraction of total carbon by scenario (robustness of the TOC/TIC partition)
+tic_frac <- function(oc, ic){
+  fr <- ic / (oc + ic)
+  sprintf("%.1f%% (%.1f-%.1f)", mean(fr) * 100, qq(fr, 0.025) * 100, qq(fr, 0.975) * 100)
+}
+knitr::kable(data.frame(
+  Scenario     = scenario_order,
+  TIC_fraction = sapply(scenario_order, function(scn)
+                   tic_frac(spl[[scn]]$TOC$total, spl[[scn]]$TIC$total))),
+  row.names = FALSE,
+  caption = paste0("Basin ", basin_label,
+                   ": TIC fraction of total sediment carbon by scenario ",
+                   "(mean and 95% simulation interval)."))
 ```
 
 ```{r depocentre-column}
@@ -720,39 +1017,52 @@ IC_col_core <- max(core$IC_acum)       # depocentre full-column TIC (kg C m-2)
 TC_col_core <- OC_col_core + IC_col_core
 IC_fraction <- IC_col_core / TC_col_core      # depocentre TIC fraction of TC
 
-# Basin-mean TIC fraction, for comparison with the depocentre value above
-# (manuscript Table 1, row "TIC, basin / depocentre (%)")
-IC_basin_fraction <- IC_areal_basin / (OC_areal_basin + IC_areal_basin)
-
-# Depocentre concentration factor: depocentre full-column TC inventory
-# divided by the basin-mean areal TC density (manuscript §3.2 and Table 1,
-# "Depocentre concentration factor (column / basin-mean)"). This is a
-# different quantity from the sediment-focusing factor computed in the
-# "Volumetric concentration of the sediment fill" section below, which
-# compares the high-thickness zone's volume and area fractions.
-depocentre_conc_factor <- TC_col_core / (OC_areal_basin + IC_areal_basin)
-
+# Mean TOC and TIC contents weighted by dry mass, with the same trapezoidal rule
+# as the column inventories (dry mass per unit area integrated over depth).
+mass_col <- max(cumsum(c(0, (head(core$rho_kg_m3, -1) + tail(core$rho_kg_m3, -1)) / 2 *
+                              diff(core$depth) / 100)))
 c(TOC_col_core_kgm2       = round(OC_col_core, 1),
   TIC_col_core_kgm2       = round(IC_col_core, 1),
-  TC_col_core_kgm2       = round(TC_col_core, 1),
+  TC_col_core_kgm2        = round(TC_col_core, 1),
   TIC_fraction_depocentre = round(IC_fraction, 3),
-  TIC_fraction_basin      = round(IC_basin_fraction, 3),
-  depocentre_conc_factor = round(depocentre_conc_factor, 2))
+  TOC_mean_wt_pct         = round(100 * OC_col_core / mass_col, 2),
+  TIC_mean_wt_pct         = round(100 * IC_col_core / mass_col, 2))
 ```
 
-# Surface inventory (upper 10 cm) from replicate gravity cores
+Terrestrial and aquatic organic carbon of the depocentre column, from the
+per-sample estimates of the Bayesian mixing model of Ríos et al. (2020a)
+(columns `OCTe` and `OCAq` of the core file, wt%; archived in PANGAEA).
+Negative model estimates in low-TOC samples are set to zero and the aquatic
+fraction is taken as TOC minus the terrestrial fraction. The chunk is skipped
+if the columns are absent.
 
-The upper-10 cm inventory at the depocentre is taken from replicate gravity
-cores, summarised as mean and standard deviation across cores. For each core
-the carbon density profile is integrated from 0 to 10 cm (density interpolated
-on a fine grid, the shallowest value extended to the surface). Total carbon is
+```{r depocentre-terr-aq, eval = all(c("OCTe", "OCAq") %in% names(core_obs))}
+d   <- core_obs
+te  <- pmin(pmax(d$OCTe, 0), d$TOC)
+n_neg <- sum(d$OCTe < 0, na.rm = TRUE)
+dens_te <- d$DBD * 1000 * te / 100
+dens_oc <- d$DBD * 1000 * d$TOC / 100
+zz <- c(0, d$depth)                                     # extended to 0 cm
+trap_col <- function(x){ x <- c(x[1], x); sum((head(x, -1) + tail(x, -1)) / 2 * diff(zz) / 100) }
+OCte_col <- trap_col(dens_te); OCoc_col <- trap_col(dens_oc)
+c(TOC_col_kgm2         = round(OCoc_col, 1),
+  OC_terrestrial_kgm2  = round(OCte_col, 1),
+  OC_aquatic_kgm2      = round(OCoc_col - OCte_col, 1),
+  terrestrial_fraction = round(OCte_col / OCoc_col, 2),
+  n_negative_set_to_0  = n_neg)
+```
+
+# Surface inventory (upper 10 cm) from the gravity cores
+
+The upper-10 cm inventory at the depocentre is taken from the three gravity
+cores of the basin (one of them is the top of the composite core), summarised
+as mean and standard deviation across cores. For each core the carbon density
+profile is integrated from 0 to 10 cm with the trapezoidal rule (density
+interpolated on a fine grid, the shallowest value extended to the surface). Total carbon is
 computed directly from TC, so it is returned for every core even where organic
 carbon is not measured.
 
 ```{r surface-gravity}
-grav <- read.csv("Gravities_BC_BT.csv")    # cores, depth, DBD, TC, TOC
-grav <- grav[grepl(paste0("^", basin_label), grav$cores), ]   # selects this basin from the shared CSV
-
 acc10 <- function(d, zmax = 10){
   d <- d[order(d$depth), ]
   integ <- function(depth, dens){
@@ -771,13 +1081,19 @@ acc10 <- function(d, zmax = 10){
              TC_10cm = integ(d$depth, rho * d$TC / 100))   # TC: no OC needed
 }
 
-surf_tab <- do.call(rbind, by(grav, grav$cores, acc10))
+surf_tab <- do.call(rbind, by(grav, grav$cores, acc10))   # grav: this basin, read above
 surf_tab$core <- rownames(surf_tab)
 surf_tab <- surf_tab[, c("core", "TOC_10cm", "TIC_10cm", "TC_10cm")]
 rownames(surf_tab) <- NULL
 
 knitr::kable(surf_tab, digits = 2,
              caption = "Upper-10 cm carbon inventory per gravity core (kg C m-2)")
+# Table S4: gravity cores (samples, length, TOC availability) and upper-10-cm inventories
+tab_s4 <- merge(grav_res, transform(surf_tab, TOC_10cm = round(TOC_10cm, 2),
+                                    TIC_10cm = round(TIC_10cm, 2), TC_10cm = round(TC_10cm, 2)),
+                by = "core")
+stopifnot(nrow(tab_s4) == nrow(grav_res))
+esm_csv(tab_s4, "TabS4_gravity_cores")
 ```
 
 ```{r surface-gravity-summary}
@@ -785,140 +1101,256 @@ surf_stats <- function(x){
   x <- x[is.finite(x)]
   c(mean = mean(x), sd = sd(x), cv = sd(x) / mean(x), n = length(x))
 }
-surf_summary <- rbind(OC    = surf_stats(surf_tab$OC_10cm),
-                      IC    = surf_stats(surf_tab$IC_10cm),
+surf_summary <- rbind(TOC   = surf_stats(surf_tab$TOC_10cm),
+                      TIC   = surf_stats(surf_tab$TIC_10cm),
                       total = surf_stats(surf_tab$TC_10cm))
 knitr::kable(round(surf_summary, 3),
              caption = "Upper-10 cm inventory across cores: mean, SD, CV (kg C m-2). TOC and TIC use cores with measured TOC; total uses all cores.")
+surf_mean <- surf_summary["total", "mean"]
+surf_sd   <- surf_summary["total", "sd"]
 ```
 
-```{r surface-gravity-ratio}
-surf_mean      <- surf_summary["total", "mean"]
-surf_sd        <- surf_summary["total", "sd"]
-col_to_surface <- TC_col_core / surf_mean
+# Analytical uncertainty: Monte Carlo test on the depocentre column
 
-round(c(n_cores                 = surf_summary["total", "n"],
-        column_to_surface_ratio = col_to_surface), 0)
+Analytical uncertainty is not propagated into the basin stocks. Its effect on
+the depocentre column inventories is tested here: in each of 5000 runs, TC and
+TOC of every sample are varied independently with normally distributed relative
+errors equal to the analytical RSD (TC: 4.6, 3.1, 2.2 and 1.0% for < 2, 2–5,
+5–10 and > 10 wt%, from 166 duplicate pairs; TOC: 3.4%, from repeated analyses
+of a reference standard), TIC is recalculated as TC − TOC, and the column is
+integrated with the same trapezoidal rule. The table gives the 2.5th and
+97.5th percentiles of the runs relative to the inventory from the measured
+data (central 95% of the runs; not a "95% simulation interval", which is
+reserved for sediment geometry). Random errors only; dry bulk density is not
+varied.
+
+```{r analytical-precision-table}
+# Table S5a: analytical precision (the same for both basins); the pooled TC
+# row is the value cited in Sect. 2.3.
+prec_tab <- rbind(
+  data.frame(analyte = "TC", basis = "duplicate analyses",
+             class_wt_pct = rsd_tc_classes$TC_class_wt_pct,
+             n = rsd_tc_classes$n_pairs, RSD_pct = rsd_tc_classes$RSD_pct),
+  data.frame(analyte = "TC", basis = "duplicate analyses",
+             class_wt_pct = "all (pooled)", n = sum(rsd_tc_classes$n_pairs),
+             RSD_pct = rsd_tc_pooled_pct),
+  data.frame(analyte = "TOC", basis = "reference standard",
+             class_wt_pct = "1.87 (standard)", n = n_toc_std, RSD_pct = 100 * rsd_toc))
+knitr::kable(prec_tab, row.names = FALSE,
+             caption = "Analytical precision of TC (by concentration class and pooled) and TOC.")
+esm_csv(prec_tab, "TabS5a_analytical_precision")
 ```
 
-# Volumetric concentration of the sediment fill
-
-Because carbon density is held constant across the basin, carbon per cell is
-proportional to sediment thickness, so the fraction of carbon in any region
-equals the fraction of sediment **volume** there. The high-thickness zone is
-defined as the area where mean thickness exceeds 50% of the basin maximum. Its
-area fraction, volume fraction, and the ratio between them (the
-sediment-focusing factor) describe how strongly the fill — and, under uniform
-density, the carbon — is concentrated toward the centre. These are geometric
-measures, not compositional heterogeneity, which a single core cannot resolve.
-This sediment-focusing factor is a purely geometric diagnostic of the
-high-thickness zone and should not be confused with the depocentre
-concentration factor reported in the Summary section below, which compares
-the depocentre column inventory with the basin-mean areal carbon density
-(manuscript §3.2, Table 1).
-
-```{r volumetric-concentration}
-H  <- values(r_mean)[, 1]      # mean thickness per cell (m)
-a  <- values(w)[, 1]           # effective cell area (m2)
-ok <- is.finite(H) & is.finite(a) & a > 0
-H  <- H[ok]; a <- a[ok]
-vol <- H * a                   # sediment volume per cell (proportional to carbon)
-
-thr  <- 0.50 * max(H)          # depocentre threshold: >= 50% of maximum thickness
-depo <- H >= thr
-
-depo_area_frac <- sum(a[depo])   / sum(a)
-depo_vol_frac  <- sum(vol[depo]) / sum(vol)
-focus_factor   <- depo_vol_frac / depo_area_frac   # sediment-focusing factor
-
-conc_tab <- data.frame(
-  Metric = c("High-thickness zone area fraction",
-             "High-thickness zone volume fraction",
-             "Sediment-focusing factor (volume / area)"),
-  Value  = round(c(depo_area_frac, depo_vol_frac, focus_factor), 3))
-knitr::kable(conc_tab,
-  caption = paste0("Basin ", basin_label,
-                   ": high-thickness zone (mean thickness >= 50% of basin ",
-                   "maximum), geometric concentration of the sediment fill ",
-                   "(= carbon, under uniform density). Distinct from the ",
-                   "depocentre concentration factor reported in the Summary ",
-                   "section (column inventory / basin-mean areal density)."))
+```{r analytical-mc}
+set.seed(1)
+rsd_tc <- function(tc) rsd_tc_classes$RSD_pct[findInterval(tc, rsd_tc_classes$lower)] / 100
+stopifnot(isTRUE(all.equal(rsd_tc(c(1, 3, 7, 12)), c(0.046, 0.031, 0.022, 0.010))))
+d_mc   <- core_obs
+z_mc   <- c(0, d_mc$depth) / 100                       # m, extended to 0 cm
+col_inv <- function(x){
+  dens <- d_mc$DBD * 1000 * x / 100; dens <- c(dens[1], dens)
+  sum((head(dens, -1) + tail(dens, -1)) / 2 * diff(z_mc))
+}
+inv_base <- c(TOC = col_inv(d_mc$TOC), TIC = col_inv(d_mc$TC - d_mc$TOC), TC = col_inv(d_mc$TC))
+inv_mc <- t(replicate(5000, {
+  tc  <- d_mc$TC  * (1 + rsd_tc(d_mc$TC) * rnorm(nrow(d_mc)))
+  toc <- d_mc$TOC * (1 + rsd_toc * rnorm(nrow(d_mc)))
+  c(TOC = col_inv(toc), TIC = col_inv(tc - toc), TC = col_inv(tc))
+}))
+mc_tab <- 100 * (apply(inv_mc, 2, quantile, probs = c(0.025, 0.975)) /
+                   rep(inv_base, each = 2) - 1)
+rownames(mc_tab) <- c("lower_2.5_pct", "upper_97.5_pct")
+knitr::kable(round(mc_tab, 2), caption = paste0(
+  "Basin ", basin_label, ": central 95% of the simulated depocentre column ",
+  "inventories, in % relative to the inventory from the measured data ",
+  "(5000 runs, random analytical errors of TC and TOC)."))
+esm_csv(round(mc_tab, 2), "TabS5b_analytical_MC")
+# Values cited in Sect. 2.5: "less than 1%" (TOC, TC) and "less than 2.5%"
+# (TIC). The check reports the maximum absolute deviation per pool.
+mc_max <- apply(abs(mc_tab), 2, max)
+round(mc_max, 2)
+if (any(mc_max[c("TOC", "TC")] >= 1) || mc_max["TIC"] >= 2.5)
+  warning("Analytical Monte Carlo exceeds the values cited in Sect. 2.5; update the text.")
 ```
 
-```{r basin-overview-map, fig.width=6, fig.height=5, fig.cap=paste0("Basin ", basin_label, ": mean basin-floor bathymetry (viridis), survey-track points used in the conditional simulation (white dots), depocentre core position (red triangle), and depocentre boundary defined as mean thickness >= 50% of maximum (red contour). This figure provides the basis for Fig. 1b/1c (bathymetry, survey tracks, core site) and the high-thickness zone shown in Fig. 2c/2d of the manuscript.")}
-r_bath  <- app(r_sup, mean, na.rm = TRUE)              # mean basin-floor surface
-df_bath <- as.data.frame(r_bath,  xy = TRUE, na.rm = FALSE); colnames(df_bath)[3]  <- "depth"
-df_thick <- as.data.frame(r_mean, xy = TRUE, na.rm = FALSE); colnames(df_thick)[3] <- "thick"
+# Figures for Online Resource 1
 
-# Survey-track points (use the basin-floor picks as the operative track set)
-df_tracks <- data.frame(x = sup$x, y = sup$y)
+Each run writes its own versions of the ESM figures to `ESM_figures_<basin>/`
+(PNG 600 dpi and SVG, 174 mm wide) for checking, and saves the plot objects.
+The final figures combine both basins (chunk `esm-combine`).
 
-# --- Depocentre core coordinates -----------------------------------------
-# Recorded in degrees-decimal-minutes, WGS84:
-#   BC: 52 04.010 S, 74 55.000 W
-#   BT: 52 12.840 S, 74 50.540 W
-# Reproject to UTM Zone 18S (EPSG:32718) to match the project CRS.
-core_coords <- data.frame(
-  basin = c("BC", "BT"),
-  lat   = c(-(52 +  4.010/60), -(52 + 12.840/60)),
-  lon   = c(-(74 + 55.000/60), -(74 + 50.540/60)))
-core_xy_all <- as.data.frame(st_coordinates(
-  st_transform(
-    st_as_sf(core_coords, coords = c("lon", "lat"), crs = 4326),
-    crs = 32718)))
-core_xy_all$basin <- core_coords$basin
-colnames(core_xy_all)[1:2] <- c("x", "y")
+```{r esm-export}
+# All lettering at 8 pt Arial (Springer: 8-12 pt). theme_classic(base_size = 8)
+# alone gives 8 pt titles but 6.4 pt tick labels, legend text and strip text
+# (rel(0.8)), so these are set explicitly for every exported figure.
+theme_esm_text <- theme(
+  text         = element_text(family = "Arial", size = 8),
+  axis.title   = element_text(size = 8),
+  axis.text    = element_text(size = 8, colour = "black"),
+  legend.title = element_text(size = 8),
+  legend.text  = element_text(size = 8),
+  strip.text   = element_text(size = 8, face = "bold"),
+  plot.title   = element_text(size = 8, face = "bold"),
+  plot.tag     = element_text(size = 8, face = "italic"))
+esm_fig <- function(p, name, h_mm, dir = out_fig, suffix = paste0("_", basin_label)){
+  stopifnot(h_mm <= 234)
+  # `&` applies the theme to every panel of a patchwork; `+` to a single ggplot
+  p <- if (inherits(p, "patchwork")) p & theme_esm_text else p + theme_esm_text
+  f <- file.path(dir, paste0(name, suffix))
+  ggsave(paste0(f, ".png"), p, width = 174, height = h_mm, units = "mm", dpi = 600)
+  ggsave(paste0(f, ".svg"), p, width = 174, height = h_mm, units = "mm", device = svglite::svglite)
+}
+# Online Resource 1: four figures.
+esm_plots <- list(S1 = p_variogram, S2 = p_cv, S3 = p_thickness, S4 = p_wt)
+esm_fig(esm_plots$S1, "FigS1_variograms",          70)
+esm_fig(esm_plots$S2, "FigS2_cross_validation",   115)
+esm_fig(esm_plots$S3, "FigS3_thickness_volume",   115)
+esm_fig(esm_plots$S4, "FigS4_carbon_contents_wt",  95)
+saveRDS(esm_plots, file.path(out_fig, paste0("ESM_plots_", basin_label, ".rds")))
+list.files(out_fig)
+```
 
-# Select the row for the current basin
-core_xy <- core_xy_all[core_xy_all$basin == basin_label, c("x", "y")]
+# Online Resource 1: two-basin figures and tables
 
-p_overview <- ggplot() +
-  geom_raster(data = df_bath, aes(x, y, fill = depth)) +
-  geom_contour(data = df_thick, aes(x, y, z = thick),
-               breaks = thr, colour = "red", linewidth = 0.6) +
-  geom_point(data = df_tracks, aes(x, y),
-             colour = "white", size = 0.15, alpha = 0.6) +
-  geom_point(data = core_xy, aes(x, y),
-             shape = 24, fill = "red", colour = "black", size = 3, stroke = 0.6) +
-  scale_fill_viridis_c(name = "Basin floor (m)", na.value = "transparent") +
-  coord_equal() +
-  labs(x = "East (m)", y = "North (m)") +
-  scale_x_continuous(n.breaks = 3) +
-  theme_fig2
+Runs only when the outputs of both basins exist (i.e. in the second knit). BC
+panels come first (upper half of each figure), BT panels second. Panel letters
+run continuously over both basins.
 
+```{r esm-combine}
+basins   <- c("BC", "BT")
+f_plots  <- file.path(paste0("ESM_figures_", basins), paste0("ESM_plots_", basins, ".rds"))
+tab_dirs <- paste0("ESM_tables_", basins)
+both_done <- all(file.exists(f_plots))
+# Both runs must come from this version of the notebook (four ESM figures).
+# Outputs of an older version of the other basin are skipped, not combined.
+if (both_done) {
+  pl <- setNames(lapply(f_plots, readRDS), basins)
+  current <- sapply(pl, function(x) identical(names(x), c("S1", "S2", "S3", "S4")))
+  both_done <- all(current)
+}
 
-# Print the reprojected coordinates for the manuscript / records
-cat("Depocentre core position (UTM Zone 18S, EPSG:32718):\n")
-print(core_xy_all)
+if (both_done) {
+  it <- theme_esm_text
+  cmb <- function(key, h_mm, name){
+    # wrap_plots() nests each basin's figure as one block. The `/` operator
+    # would instead add the BT plot into the BC patchwork and clash with its
+    # own layout (e.g. heights = c(3, 1) in Fig. S3).
+    p <- wrap_plots(pl$BC[[key]], pl$BT[[key]], ncol = 1) +
+      plot_annotation(tag_levels = "a") & it
+    esm_fig(p, name, h_mm, dir = out_cmb, suffix = "")
+  }
+  cmb("S1", 140, "FigS1_variograms")
+  cmb("S2", 230, "FigS2_cross_validation")
+  cmb("S3", 230, "FigS3_thickness_volume")
+  cmb("S4", 190, "FigS4_carbon_contents_wt")
 
-p_overview
+  # Tables: per-basin CSVs stacked with a basin column (S5a is basin-independent)
+  read_tab <- function(name, b) {
+    x <- read.csv(file.path(tab_dirs[basins == b], paste0(name, "_", b, ".csv")),
+                  check.names = FALSE)
+    cbind(basin = b, x)
+  }
+  for (name in c("TabS1_variogram_parameters", "TabS2_cross_validation",
+                 "TabS3_directional_variograms", "TabS4_gravity_cores",
+                 "TabS5b_analytical_MC")) {
+    parts <- lapply(basins, function(b) read_tab(name, b))
+    stopifnot(identical(names(parts[[1]]), names(parts[[2]])))
+    write.csv(do.call(rbind, parts), file.path(out_cmb, paste0(name, ".csv")), row.names = FALSE)
+  }
+  file.copy(file.path(tab_dirs[1], "TabS5a_analytical_precision_BC.csv"),
+            file.path(out_cmb, "TabS5a_analytical_precision.csv"), overwrite = TRUE)
+
+  # Draft captions (journal style: bold "Fig. S1", no final full stop)
+  captions <- data.frame(item = c(
+    "Fig. S1", "Fig. S2", "Fig. S3", "Fig. S4",
+    "Table S1", "Table S2", "Table S3", "Table S4", "Table S5"),
+  caption = c(
+    "Omnidirectional empirical variograms (points) and fitted Gaussian models (lines) of the basin floor and the basal acoustic horizon. a Bahía Caribe (BC). b Bahía Trampa (BT). The models are shown in the N-S direction, in which gstat evaluates an anisotropic model during fitting to an omnidirectional variogram. Point size scales with the number of point pairs per lag",
+    "Leave-one-out cross-validation of the basin floor (a-c, g-i) and the basal acoustic horizon (d-f, j-l) in BC (a-f) and BT (g-l): observed against predicted depth (a, d, g, j), residual distribution (b, e, h, k) and normal Q-Q plot (c, f, i, l)",
+    "Sediment thickness from 1000 conditional simulations in BC (a-c) and BT (d-f). a, d Mean simulated thickness. b, e Standard deviation between realisations. c, f Distribution of basin sediment volume over the 1000 realisations; solid line, mean; dashed lines, 95% simulation interval",
+    "Carbon contents (wt% of dry sediment) of all cores in BC (a-d) and BT (e-h). a, e Composite depocentre core, TOC and TIC (TIC = TC - TOC). b-d, f-h Gravity cores, TOC, TIC and TC. Points mark the sampled depths; gravity cores without TOC measurements appear in the TC panels only",
+    "Fitted Gaussian variogram parameters (major axis) and simulation settings. a, range parameter; practical range, sqrt(3) a; search radius of the simulation, a (circular). Weighted least-squares fit with four initial ranges and a minimum nugget of 1% of the partial sill; anisotropy ratio fixed at 0.5",
+    "Leave-one-out cross-validation of the basin floor and the basal acoustic horizon at the acoustic picks (ordinary kriging, 50 neighbours; shoreline points used as conditioning data, not evaluated). RMSE and ME in m",
+    "Gaussian range parameters of directional variograms along and across the main basin axis (tolerance 22.5 degrees) and estimated anisotropy ratio, compared with the fixed ratio of 0.5. No sill: the variogram along the basin axis does not level off within the lag range, and no range is defined",
+    "Gravity cores at the depocentres: number of samples, length, TOC availability and carbon inventories of the upper 10 cm (kg C m-2)",
+    "Analytical precision of TC (duplicate analyses, by concentration class and pooled) and TOC (reference standard), and 2.5th and 97.5th percentiles of the depocentre column inventories in a Monte Carlo test with random analytical errors (5000 runs; % relative to the inventory from the measured data)"))
+  write.csv(captions, file.path(out_cmb, "captions_ESM.csv"), row.names = FALSE)
+  list.files(out_cmb)
+} else {
+  cat("Outputs of the other basin not found or from an older version of the notebook;",
+      "knit the notebook for the other basin to write ESM_combined/.\n")
+}
 ```
 
 # Summary
 
+All quantities of this basin that are cited in the manuscript (Abstract,
+Table 1, Results, Discussion) or in Online Resource 1, in the order A / B where
+both scenarios apply.
+
 ```{r summary, echo=FALSE}
+tfr <- function(oc, ic) mean(ic / (oc + ic))
+ab  <- function(a, b, d = 1) paste(round(a, d), "/", round(b, d))
+rel_ci <- function(x) sprintf("%+.0f / %+.0f", (x["low95"] / x["mean"] - 1) * 100,
+                              (x["high95"] / x["mean"] - 1) * 100)
+vol_x  <- c(mean = mean_vol, low95 = unname(ci_vol[1]), high95 = unname(ci_vol[2]))
+k_mean <- function(scn, pl) mean(spl[[scn]][[pl]]$share_step)
 data.frame(
-  Quantity = c("Basin area (m2)", "Basin volume (m3)",
-               "Full-column TOC stock (t)", "Full-column TIC stock (t)",
-               "Basin-mean TOC areal density (kg C m-2)", "Basin-mean TIC areal density (kg C m-2)",
-               "Basin-mean volumetric carbon density (kg C m-3)",
-               "Basin-mean TIC fraction",
-               "Depocentre full-column TOC (kg C m-2)", "Depocentre full-column TIC (kg C m-2)",
-               "Depocentre TIC fraction",
-               "Surficial stock total, gravity cores (kg C m-2)",
-               "Surficial stock SD, gravity cores (kg C m-2)",
-               "Column-to-surface ratio",
-               "Depocentre concentration factor (column / basin-mean)",
-               "Sediment-focusing factor (volume / area, high-thickness zone)"),
-  Value = c(format(round(area_real), big.mark = ","), fmt(mean_vol),
-            fmt(C_results["mean"]), fmt(IC_results["mean"]),
-            round(OC_areal_basin, 1), round(IC_areal_basin, 1),
-            round(vol_c_density, 1),
-            round(IC_basin_fraction, 3),
-            round(OC_col_core, 1), round(IC_col_core, 1), round(IC_fraction, 3),
-            round(surf_mean, 2), round(surf_sd, 2), round(col_to_surface, 0),
-            round(depocentre_conc_factor, 2),
-            round(focus_factor, 2)),
+  Quantity = c("Basin area (m2)",
+               "Shoreline points (z = 0), basin floor / basal horizon",
+               "Paired picks (n); median / maximum picked thickness (m)",
+               "CV at acoustic picks, basin floor: n / RMSE / ME / R2",
+               "CV at acoustic picks, basal horizon: n / RMSE / ME / R2",
+               "Range parameter a, basin floor / basal horizon (m)",
+               "Sediment volume (m3), mean and 95% simulation interval",
+               "Sediment volume, 95% simulation interval relative to mean (%)",
+               "Fill below core base, area / volume (%)",
+               "TOC stock, Scenario A (t), mean and 95% simulation interval",
+               "TOC stock, Scenario B (t), mean and 95% simulation interval",
+               "TIC stock, Scenario A (t), mean and 95% simulation interval",
+               "TIC stock, Scenario B (t), mean and 95% simulation interval",
+               "Geometric interval relative to mean, TOC A; TOC B (%)",
+               "Geometric interval relative to mean, TIC A; TIC B (%)",
+               "Scenario B relative to A, TOC / TIC (%)",
+               "TIC fraction of total carbon, A / B",
+               "Stock fraction outside the high-thickness zone (k), TOC, A / B",
+               "Stock fraction outside the high-thickness zone (k), TIC, A / B",
+               "Decrease of the TOC stock for r = 50%, A / B (%)",
+               "Basin-mean TOC areal density, A / B (kg C m-2)",
+               "Basin-mean TIC areal density, A / B (kg C m-2)",
+               "Late Glacial silt check, TOC / TIC stock (t)",
+               "Depocentre column TOC / TIC (kg C m-2)",
+               "Mean TOC / TIC content, depocentre core (wt%, dry-mass weighted)",
+               "Upper 10 cm TC, mean / SD (kg C m-2)",
+               "Analytical Monte Carlo, maximum deviation TOC / TIC / TC (%)"),
+  Value = c(format(round(area_real), big.mark = ","),
+            paste(pick_counts$n_shoreline_z0, collapse = " / "),
+            paste0(nrow(picks), "; ", round(median(picks$thick_picked), 2), " / ",
+                   round(thick_picked_max, 2)),
+            paste(cv_table["basin floor", c("n", "RMSE", "ME", "R2")], collapse = " / "),
+            paste(cv_table["basal horizon", c("n", "RMSE", "ME", "R2")], collapse = " / "),
+            paste(round(fit_table$range_a_m), collapse = " / "),
+            paste0(fmt(mean_vol), " (", fmt(ci_vol[1]), " - ", fmt(ci_vol[2]), ")"),
+            rel_ci(vol_x),
+            paste(round(extrap_fractions$Mean, 1), collapse = " / "),
+            paste0(fmt(sA$OC["mean"]), " (", fmt(sA$OC["low95"]), " - ", fmt(sA$OC["high95"]), ")"),
+            paste0(fmt(sB$OC["mean"]), " (", fmt(sB$OC["low95"]), " - ", fmt(sB$OC["high95"]), ")"),
+            paste0(fmt(sA$IC["mean"]), " (", fmt(sA$IC["low95"]), " - ", fmt(sA$IC["high95"]), ")"),
+            paste0(fmt(sB$IC["mean"]), " (", fmt(sB$IC["low95"]), " - ", fmt(sB$IC["high95"]), ")"),
+            paste0(rel_ci(sA$OC), "; ", rel_ci(sB$OC)),
+            paste0(rel_ci(sA$IC), "; ", rel_ci(sB$IC)),
+            ab(100 * (sB$OC["mean"] / sA$OC["mean"] - 1), 100 * (sB$IC["mean"] / sA$IC["mean"] - 1)),
+            ab(tfr(spl$A$TOC$total, spl$A$TIC$total), tfr(spl$B$TOC$total, spl$B$TIC$total), 3),
+            ab(k_mean("A", "TOC"), k_mean("B", "TOC"), 2),
+            ab(k_mean("A", "TIC"), k_mean("B", "TIC"), 2),
+            ab(100 * r_example * k_mean("A", "TOC"), 100 * r_example * k_mean("B", "TOC"), 0),
+            ab(sA$OC["mean"] * 1e3 / area_real, sB$OC["mean"] * 1e3 / area_real),
+            ab(sA$IC["mean"] * 1e3 / area_real, sB$IC["mean"] * 1e3 / area_real),
+            paste(fmt(S_LG["TOC"]), "/", fmt(S_LG["TIC"])),
+            paste(round(OC_col_core, 1), "/", round(IC_col_core, 1)),
+            paste(round(100 * OC_col_core / mass_col, 1), "/", round(100 * IC_col_core / mass_col, 1)),
+            paste(round(surf_mean, 2), "/", round(surf_sd, 2)),
+            paste(round(mc_max[c("TOC", "TIC", "TC")], 2), collapse = " / ")),
   row.names = NULL)
 ```
 
